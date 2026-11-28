@@ -1,0 +1,59 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+  font-family: 'Inter', sans-serif;
+  color: #18313b;
+  background: #f7faf9;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', sans-serif;
+  background: #f7faf9;
+  color: #18313b;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+.studyflow-home {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.studyflow-logo {
+  width: 75px;
+  height: 75px;
+  border-radius: 20px;
+  background: #147d70;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 35px;
+}
+
+.studyflow-home h1 {
+  font-size: 38px;
+  font-weight: 800;
+  color: #147d70;
+}
+
+.studyflow-home p {
+  color: #71818a;
+}
