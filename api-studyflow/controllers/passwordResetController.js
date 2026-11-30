@@ -377,7 +377,6 @@ const verifyEmailResetOtp = async (req, res) => {
   }
 }
 
-
 // ========================================
 // 3. SEND MOBILE OTP
 // ========================================
@@ -539,8 +538,12 @@ const verifyMobileResetOtp = async (req, res) => {
         _id: record._id,
         channel: 'Mobile',
         otpVerified: false,
-        otpAttempts: record.otpAttempts,
-        lastSentAt: { $gt: new Date(Date.now() - OTP_EXPIRY) }
+        otpAttempts: {
+          $gte: record.otpAttempts
+        },
+        lastSentAt: {
+          $gt: new Date(Date.now() - OTP_EXPIRY)
+        }
       },
       {
         $set: {
@@ -576,7 +579,6 @@ const verifyMobileResetOtp = async (req, res) => {
     })
   }
 }
-
 
 // ========================================
 // 5. RESET PASSWORD

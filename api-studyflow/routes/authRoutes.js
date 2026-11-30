@@ -7,10 +7,16 @@ const {
   getMyProfile,
   updateMyProfile,
   uploadProfilePhoto,
-  changePassword,
+  changePassword
 } = require('../controllers/authController')
 
-const { registerValidator } = require('../validators/authValidator')
+const {
+  registerValidator,
+  loginValidator,
+  updateProfileValidator,
+  changePasswordValidator
+} = require('../validators/authValidator')
+
 const validateRequest = require('../middleware/validateRequest')
 
 const authMiddleware = require('../middleware/authMiddleware')
@@ -26,12 +32,24 @@ router.post(
   registerUser
 )
 
-router.post('/login', authRateLimiter, loginUser)
+router.post(
+  '/login',
+  authRateLimiter,
+  loginValidator,
+  validateRequest,
+  loginUser
+)
 
 // Protected Routes
 router.get('/me', authMiddleware, getMyProfile)
 
-router.put('/update-profile', authMiddleware, updateMyProfile)
+router.put(
+  '/update-profile',
+  authMiddleware,
+  updateProfileValidator,
+  validateRequest,
+  updateMyProfile
+)
 
 router.put(
   '/upload-profile-photo',
@@ -40,6 +58,12 @@ router.put(
   uploadProfilePhoto
 )
 
-router.put('/change-password', authMiddleware, changePassword)
+router.put(
+  '/change-password',
+  authMiddleware,
+  changePasswordValidator,
+  validateRequest,
+  changePassword
+)
 
 module.exports = router
