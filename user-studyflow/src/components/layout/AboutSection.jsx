@@ -15,12 +15,18 @@ const benefits = [
   'Manage your time more effectively'
 ]
 
+// ========================================
+// ABOUT SECTION
+// PEACH + CORAL + TEAL THEME
+// ========================================
+
 const AboutSection = () => {
   return (
     <section className='about-section' id='about'>
       <div className='container'>
         <div className='row align-items-center g-5'>
           {/* LEFT CONTENT */}
+
           <motion.div
             className='col-lg-6'
             initial={{ opacity: 0, x: -40 }}
@@ -47,6 +53,8 @@ const AboutSection = () => {
               goals — all from one simple platform.
             </p>
 
+            {/* BENEFITS */}
+
             <div className='about-benefits'>
               {benefits.map((benefit, index) => (
                 <motion.div
@@ -63,13 +71,16 @@ const AboutSection = () => {
               ))}
             </div>
 
+            {/* CTA */}
+
             <a href='/register' className='about-cta'>
               Start Your Journey
               <ArrowRight size={18} />
             </a>
           </motion.div>
 
-          {/* RIGHT VISUAL */}
+          {/* RIGHT DASHBOARD VISUAL */}
+
           <motion.div
             className='col-lg-6'
             initial={{ opacity: 0, x: 40 }}
@@ -81,7 +92,11 @@ const AboutSection = () => {
               <div className='about-orbit orbit-one'></div>
               <div className='about-orbit orbit-two'></div>
 
+              {/* DASHBOARD CARD */}
+
               <div className='about-dashboard'>
+                {/* HEADER */}
+
                 <div className='about-dashboard-header'>
                   <div>
                     <span className='dashboard-small-label'>
@@ -95,33 +110,42 @@ const AboutSection = () => {
                   </div>
                 </div>
 
+                {/* WELCOME CARD */}
+
                 <div className='about-welcome'>
                   <div>
                     <span>Welcome back!</span>
                     <h3>Keep Learning ✨</h3>
                   </div>
+
                   <div className='welcome-icon'>
                     <BookOpen size={25} />
                   </div>
                 </div>
 
+                {/* STATISTICS */}
+
                 <div className='about-stats'>
                   <div className='about-stat-card'>
-                    <div className='stat-icon purple'>
+                    <div className='stat-icon coral'>
                       <BookOpen size={19} />
                     </div>
+
                     <span>Subjects</span>
                     <strong>06</strong>
                   </div>
 
                   <div className='about-stat-card'>
-                    <div className='stat-icon green'>
+                    <div className='stat-icon teal'>
                       <Target size={19} />
                     </div>
+
                     <span>Goals</span>
                     <strong>04</strong>
                   </div>
                 </div>
+
+                {/* PROGRESS */}
 
                 <div className='about-progress'>
                   <div className='progress-heading'>
@@ -139,14 +163,18 @@ const AboutSection = () => {
                   </div>
                 </div>
 
+                {/* NEXT TASK */}
+
                 <div className='about-next-task'>
                   <div className='next-task-icon'>
                     <Clock3 size={20} />
                   </div>
+
                   <div>
                     <span>UP NEXT</span>
                     <strong>Complete Study Session</strong>
                   </div>
+
                   <CheckCircle2 size={19} />
                 </div>
               </div>

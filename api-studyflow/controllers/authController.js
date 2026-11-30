@@ -5,7 +5,14 @@ const cloudinary = require('../config/cloudinary')
 // REGISTER STUDENT
 const registerUser = async (req, res) => {
   try {
-    const { firstName, lastName, email, password, educationType } = req.body
+    const {
+      firstName,
+      lastName,
+      email,
+      password,
+      educationType,
+      mobileNumber
+    } = req.body
 
     if (!firstName || !email || !password) {
       return res.status(400).json({
@@ -28,8 +35,10 @@ const registerUser = async (req, res) => {
       })
     }
 
+    const normalizedEmail = email.toLowerCase().trim()
+
     const existingUser = await User.findOne({
-      email: email.toLowerCase().trim()
+      email: normalizedEmail
     })
 
     if (existingUser) {
@@ -39,12 +48,11 @@ const registerUser = async (req, res) => {
       })
     }
 
-    const normalizedEmail = email.toLowerCase().trim()
-
     const user = await User.create({
       firstName: firstName.trim(),
       lastName: lastName?.trim() || '',
       email: normalizedEmail,
+      mobileNumber: mobileNumber?.trim() || '',
       password,
       educationType
     })
@@ -60,6 +68,8 @@ const registerUser = async (req, res) => {
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,
+        mobileNumber: user.mobileNumber,
+        profilePhoto: user.profilePhoto,
         educationType: user.educationType
       }
     })
@@ -129,6 +139,7 @@ const loginUser = async (req, res) => {
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,
+        mobileNumber: user.mobileNumber,
         profilePhoto: user.profilePhoto,
         educationType: user.educationType
       }
@@ -155,6 +166,8 @@ const getMyProfile = async (req, res) => {
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,
+        mobileNumber: user.mobileNumber,
+        mobileNumberVerified: user.mobileNumberVerified,
         profilePhoto: user.profilePhoto,
         educationType: user.educationType,
         institution: user.institution,
@@ -179,6 +192,7 @@ const updateMyProfile = async (req, res) => {
     const {
       firstName,
       lastName,
+      mobileNumber,
       educationType,
       institution,
       course,
@@ -211,6 +225,10 @@ const updateMyProfile = async (req, res) => {
 
     if (lastName !== undefined) {
       updateFields.lastName = lastName.trim()
+    }
+
+    if (mobileNumber !== undefined) {
+      updateFields.mobileNumber = mobileNumber.trim()
     }
 
     if (educationType !== undefined) {
@@ -275,6 +293,8 @@ const updateMyProfile = async (req, res) => {
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,
+        mobileNumber: user.mobileNumber,
+        mobileNumberVerified: user.mobileNumberVerified,
         profilePhoto: user.profilePhoto,
         educationType: user.educationType,
         institution: user.institution,
@@ -368,6 +388,48 @@ const uploadProfilePhoto = async (req, res) => {
   }
 }
 
+const removeProfilePhoto = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id)
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      })
+    }
+
+    const oldPublicId = user.profilePhotoPublicId
+
+    // Database se photo details remove karo
+    user.profilePhoto = ''
+    user.profilePhotoPublicId = ''
+
+    await user.save()
+
+    // Cloudinary se old image delete karo
+    if (oldPublicId) {
+      try {
+        await cloudinary.uploader.destroy(oldPublicId)
+      } catch (error) {
+        console.error('Cloudinary photo deletion failed:', error.message)
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Profile photo removed successfully',
+      profilePhoto: ''
+    })
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to remove profile photo',
+      error: error.message
+    })
+  }
+}
+
 // CHANGE STUDENT PASSWORD
 const changePassword = async (req, res) => {
   try {
@@ -445,5 +507,6 @@ module.exports = {
   getMyProfile,
   updateMyProfile,
   uploadProfilePhoto,
-  changePassword
+  changePassword,
+  removeProfilePhoto
 }

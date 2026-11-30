@@ -73,6 +73,14 @@ const updateProfileValidator = [
     .isLength({ max: 50 })
     .withMessage('Last name cannot exceed 50 characters'),
 
+  body('mobileNumber')
+    .optional()
+    .isString()
+    .withMessage('Mobile number must be a string')
+    .trim()
+    .matches(/^\+[1-9]\d{7,14}$/)
+    .withMessage('Enter a valid mobile number with country code'),
+
   body('educationType')
     .optional()
     .isIn(allowedEducationTypes)

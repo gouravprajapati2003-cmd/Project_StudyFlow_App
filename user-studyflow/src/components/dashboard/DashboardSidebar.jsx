@@ -5,7 +5,7 @@ import {
   BookOpen,
   ClipboardList,
   BarChart3,
-  UserRound,
+ // UserRound,
   Settings,
   GraduationCap,
   X
@@ -98,17 +98,6 @@ const DashboardSidebar = ({ isOpen, closeSidebar }) => {
         </div>
 
         <nav className='dashboard-sidebar-menu'>
-          <NavLink
-            to='/dashboard/profile'
-            className={({ isActive }) =>
-              `dashboard-menu-link ${isActive ? 'active' : ''}`
-            }
-            onClick={closeSidebar}
-          >
-            <UserRound size={19} />
-            <span>My Profile</span>
-          </NavLink>
-
           <NavLink
             to='/dashboard/settings'
             className={({ isActive }) =>

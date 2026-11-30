@@ -8,7 +8,8 @@ const steps = [
     title: 'Create Your Account',
     description:
       'Sign up on StudyFlow and create your personal learning space.',
-    color: '#6C63FF'
+    color: '#E97860',
+    background: 'rgba(233, 120, 96, 0.12)'
   },
   {
     number: '02',
@@ -16,7 +17,8 @@ const steps = [
     title: 'Organize Your Studies',
     description:
       'Add subjects, plan your timetable and manage daily study tasks.',
-    color: '#18B6A4'
+    color: '#168F83',
+    background: 'rgba(22, 143, 131, 0.12)'
   },
   {
     number: '03',
@@ -24,7 +26,8 @@ const steps = [
     title: 'Track Your Progress',
     description:
       'Monitor your progress, achieve your goals and keep improving.',
-    color: '#FFB547'
+    color: '#D98B55',
+    background: 'rgba(217, 139, 85, 0.12)'
   }
 ]
 
@@ -32,6 +35,7 @@ const HowItWorks = () => {
   return (
     <section className='how-section' id='how-it-works'>
       <div className='container'>
+        {/* SECTION HEADING */}
         <motion.div
           className='how-heading text-center'
           initial={{ opacity: 0, y: 30 }}
@@ -55,6 +59,7 @@ const HowItWorks = () => {
           </p>
         </motion.div>
 
+        {/* STEPS */}
         <div className='row g-4 how-steps'>
           {steps.map((step, index) => {
             const Icon = step.icon
@@ -76,7 +81,10 @@ const HowItWorks = () => {
 
                     <div
                       className='how-icon'
-                      style={{ '--step-color': step.color }}
+                      style={{
+                        '--step-color': step.color,
+                        '--step-background': step.background
+                      }}
                     >
                       <Icon size={29} strokeWidth={1.8} />
                     </div>
@@ -88,7 +96,6 @@ const HowItWorks = () => {
 
                   <div className='how-card-footer'>
                     <span>STEP {step.number}</span>
-
                     <ArrowRight size={18} />
                   </div>
                 </motion.div>

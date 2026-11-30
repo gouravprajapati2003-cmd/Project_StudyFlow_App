@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { useNavigate, Link } from 'react-router-dom'
+import { motion, AnimatePresence } from 'framer-motion'
 import { useAuth } from '../../context/AuthContext'
+import { useTheme } from '../../context/ThemeContext'
 
 import {
   GraduationCap,
@@ -10,33 +11,60 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
+  ArrowLeft,
   BookOpen,
   CalendarDays,
-  Target
+  Target,
+  X,
+  AlertCircle,
+  ShieldCheck,
+  Sparkles
 } from 'lucide-react'
 
 import API from '../../services/api'
+import '../../styles/Login.css'
 
 const Login = () => {
   const navigate = useNavigate()
+  const { setUser } = useAuth()
+  const { activeTheme } = useTheme()
 
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const { setUser } = useAuth()
+
+  const [notice, setNotice] = useState({
+    open: false,
+    title: '',
+    message: ''
+  })
 
   const [formData, setFormData] = useState({
     email: '',
     password: ''
   })
 
-  const handleChange = e => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value
+  const showModal = (title, message) => {
+    setNotice({
+      open: true,
+      title,
+      message
     })
+  }
 
-    setError('')
+  const closeModal = () => {
+    setNotice(prev => ({
+      ...prev,
+      open: false
+    }))
+  }
+
+  const handleChange = e => {
+    const { name, value } = e.target
+
+    setFormData(prev => ({
+      ...prev,
+      [name]: value
+    }))
   }
 
   const handleSubmit = async e => {
@@ -44,211 +72,332 @@ const Login = () => {
 
     try {
       setLoading(true)
-      setError('')
 
       const response = await API.post('/auth/login', formData)
 
       const { token, user } = response.data
 
-      // Save authentication details
+      if (!token || !user) {
+        throw new Error('Invalid login response from server.')
+      }
+
       localStorage.setItem('userToken', token)
+
       localStorage.setItem(
         'userName',
         `${user.firstName} ${user.lastName || ''}`.trim()
       )
+
       localStorage.setItem('userEmail', user.email)
       localStorage.setItem('isLoggedIn', 'true')
       localStorage.setItem('userData', JSON.stringify(user))
+
       setUser(user)
 
-      // Navigate to dashboard
-      navigate('/dashboard')
+      navigate('/dashboard', {
+        replace: true
+      })
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please try again.')
+      showModal(
+        'Login Failed',
+        err.response?.data?.message ||
+          err.message ||
+          'Unable to login. Please try again.'
+      )
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className='auth-page'>
-      <div className='container-fluid'>
-        <div className='row min-vh-100'>
-          {/* LEFT SIDE - BRANDING */}
-          <div className='col-lg-6 auth-left-panel'>
-            <div className='auth-brand'>
-              <span className='auth-brand-icon'>
-                <GraduationCap size={28} />
+    <div
+      className={`login-page ${
+        activeTheme === 'dark' ? 'login-dark' : 'login-light'
+      }`}
+    >
+      <div className='login-layout'>
+        {/* =================================
+            LEFT SIDE - LOGIN FORM
+        ================================= */}
+
+        <section className='login-form-panel'>
+          <div className='login-form-container'>
+            {/* BACK TO HOME */}
+            <button
+              type='button'
+              className='login-back-home'
+              onClick={() => navigate('/')}
+            >
+              <ArrowLeft size={17} />
+              Back to Home
+            </button>
+
+            {/* MOBILE BRAND */}
+            <Link to='/' className='login-mobile-brand'>
+              <span className='login-brand-icon'>
+                <GraduationCap size={24} />
               </span>
 
-              <span>
-                Study<span className='gradient-text'>Flow</span>
+              <span className='login-brand-name'>
+                Study<span>Flow</span>
               </span>
+            </Link>
+
+            {/* FORM HEADING */}
+            <div className='login-form-heading'>
+              <span className='login-form-eyebrow'>WELCOME BACK</span>
+
+              <h2>Sign in to your account</h2>
+
+              <p>Welcome back! Please enter your details to continue.</p>
             </div>
 
-            <motion.div
-              className='auth-left-content'
-              initial={{ opacity: 0, x: -35 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.7 }}
-            >
-              <span className='auth-welcome-badge'>
-                YOUR LEARNING JOURNEY STARTS HERE
+            {/* LOGIN FORM */}
+            <form onSubmit={handleSubmit} className='login-form'>
+              {/* EMAIL */}
+              <div className='login-field'>
+                <label htmlFor='login-email'>Email Address</label>
+
+                <div className='login-input-box'>
+                  <Mail size={19} />
+
+                  <input
+                    type='email'
+                    id='login-email'
+                    name='email'
+                    placeholder='Enter your email address'
+                    value={formData.email}
+                    onChange={handleChange}
+                    autoComplete='email'
+                    required
+                  />
+                </div>
+              </div>
+
+              {/* PASSWORD */}
+              <div className='login-field'>
+                <div className='login-password-heading'>
+                  <label htmlFor='login-password'>Password</label>
+
+                  <Link to='/forgot-password'>Forgot Password?</Link>
+                </div>
+
+                <div className='login-input-box'>
+                  <LockKeyhole size={19} />
+
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    id='login-password'
+                    name='password'
+                    placeholder='Enter your password'
+                    value={formData.password}
+                    onChange={handleChange}
+                    autoComplete='current-password'
+                    required
+                  />
+
+                  <button
+                    type='button'
+                    className='login-password-toggle'
+                    onClick={() => setShowPassword(prev => !prev)}
+                    aria-label={
+                      showPassword ? 'Hide password' : 'Show password'
+                    }
+                  >
+                    {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                  </button>
+                </div>
+              </div>
+
+              {/* SECURITY NOTE */}
+              <div className='login-security-note'>
+                <ShieldCheck size={17} />
+                <span>Your account information stays protected.</span>
+              </div>
+
+              {/* SUBMIT */}
+              <button
+                type='submit'
+                className='login-submit-button'
+                disabled={loading}
+              >
+                <span>{loading ? 'Signing In...' : 'Sign In'}</span>
+
+                {!loading && <ArrowRight size={19} />}
+
+                {loading && <span className='login-spinner' />}
+              </button>
+            </form>
+
+            {/* REGISTER */}
+            <div className='login-register-text'>
+              Don't have an account?
+              <Link to='/register'> Create Account</Link>
+            </div>
+
+            {/* BOTTOM NOTE */}
+            <div className='login-bottom-note'>
+              <span />
+              Your learning journey continues here
+              <span />
+            </div>
+          </div>
+        </section>
+
+        {/* =================================
+            RIGHT SIDE - INFORMATION
+        ================================= */}
+
+        <section className='login-visual-panel'>
+          <div className='login-visual-decoration login-decoration-one' />
+          <div className='login-visual-decoration login-decoration-two' />
+          <div className='login-visual-decoration login-decoration-three' />
+
+          <div className='login-visual-content'>
+            {/* BRAND */}
+            <Link to='/' className='login-brand'>
+              <span className='login-brand-icon'>
+                <GraduationCap size={27} />
               </span>
 
+              <span className='login-brand-name'>
+                Study<span>Flow</span>
+              </span>
+            </Link>
+
+            {/* HERO CONTENT */}
+            <motion.div
+              className='login-hero-content'
+              initial={{ opacity: 0, x: 30 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.65 }}
+            >
+              <div className='login-hero-badge'>
+                <Sparkles size={14} />
+                YOUR PERSONAL LEARNING SPACE
+              </div>
+
               <h1>
-                Welcome Back!
+                Learn Better.
                 <br />
-                <span className='gradient-text'>Keep Growing.</span>
+                <span>Achieve More.</span>
               </h1>
 
-              <p>
-                Your goals are waiting for you. Log in to organize your studies,
-                manage your schedule and stay ahead every day.
+              <p className='login-hero-description'>
+                Bring your learning journey together. Organize your studies,
+                plan your time and make every day a step towards your goals.
               </p>
 
-              <div className='auth-benefits'>
-                <div className='auth-benefit-item'>
-                  <span className='auth-benefit-icon purple'>
+              {/* FEATURES */}
+              <div className='login-feature-list'>
+                <div className='login-feature-item'>
+                  <div className='login-feature-icon feature-purple'>
                     <BookOpen size={21} />
-                  </span>
+                  </div>
 
                   <div>
-                    <strong>Organize Your Learning</strong>
-                    <span>Keep all your subjects in one place.</span>
+                    <h3>Organize Your Learning</h3>
+                    <p>Keep subjects and study resources organized.</p>
                   </div>
                 </div>
 
-                <div className='auth-benefit-item'>
-                  <span className='auth-benefit-icon green'>
+                <div className='login-feature-item'>
+                  <div className='login-feature-icon feature-green'>
                     <CalendarDays size={21} />
-                  </span>
+                  </div>
 
                   <div>
-                    <strong>Plan Your Schedule</strong>
-                    <span>Make every study hour count.</span>
+                    <h3>Plan Your Schedule</h3>
+                    <p>Build a routine that works for your goals.</p>
                   </div>
                 </div>
 
-                <div className='auth-benefit-item'>
-                  <span className='auth-benefit-icon orange'>
+                <div className='login-feature-item'>
+                  <div className='login-feature-icon feature-orange'>
                     <Target size={21} />
-                  </span>
+                  </div>
 
                   <div>
-                    <strong>Achieve Your Goals</strong>
-                    <span>Track progress and keep improving.</span>
+                    <h3>Track Your Progress</h3>
+                    <p>Stay focused and celebrate every milestone.</p>
                   </div>
+                </div>
+              </div>
+
+              {/* LEARNING CARD */}
+              <div className='login-learning-card'>
+                <div className='login-learning-card-icon'>
+                  <GraduationCap size={22} />
+                </div>
+
+                <div className='login-learning-card-text'>
+                  <strong>Your goals are waiting.</strong>
+                  <span>Let's make today count.</span>
+                </div>
+
+                <div className='login-learning-card-sparkle'>
+                  <Sparkles size={20} />
                 </div>
               </div>
             </motion.div>
 
-            <div className='auth-left-footer'>
+            {/* FOOTER */}
+            <div className='login-visual-footer'>
               © {new Date().getFullYear()} StudyFlow. All rights reserved.
             </div>
           </div>
-
-          {/* RIGHT SIDE - LOGIN FORM */}
-          <div className='col-lg-6 auth-right-panel'>
-            <motion.div
-              className='auth-form-wrapper'
-              initial={{ opacity: 0, y: 30 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7 }}
-            >
-              <div className='auth-form-heading'>
-                <span className='auth-form-label'>WELCOME BACK</span>
-
-                <h2>Sign In to Your Account</h2>
-
-                <p>Enter your details to continue your learning journey.</p>
-              </div>
-
-              <form onSubmit={handleSubmit}>
-                <div className='auth-input-group'>
-                  <label htmlFor='login-email'>Email Address</label>
-
-                  <div className='auth-input-wrapper'>
-                    <Mail size={19} />
-
-                    <input
-                      type='email'
-                      id='login-email'
-                      name='email'
-                      placeholder='Enter your email address'
-                      value={formData.email}
-                      onChange={handleChange}
-                      autoComplete='email'
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className='auth-input-group'>
-                  <div className='auth-label-row'>
-                    <label htmlFor='login-password'>Password</label>
-
-                    <a href='/forgot-password'>Forgot Password?</a>
-                  </div>
-
-                  <div className='auth-input-wrapper'>
-                    <LockKeyhole size={19} />
-
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      id='login-password'
-                      name='password'
-                      placeholder='Enter your password'
-                      value={formData.password}
-                      onChange={handleChange}
-                      autoComplete='current-password'
-                      required
-                    />
-
-                    <button
-                      type='button'
-                      className='password-toggle'
-                      onClick={() => setShowPassword(!showPassword)}
-                      aria-label={
-                        showPassword ? 'Hide password' : 'Show password'
-                      }
-                    >
-                      {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
-                    </button>
-                  </div>
-                </div>
-
-                {/* API ERROR */}
-                {error && (
-                  <div className='alert alert-danger py-2' role='alert'>
-                    {error}
-                  </div>
-                )}
-
-                <button
-                  type='submit'
-                  className='auth-submit-btn'
-                  disabled={loading}
-                >
-                  {loading ? 'Signing In...' : 'Sign In'}
-
-                  {!loading && <ArrowRight size={19} />}
-                </button>
-              </form>
-
-              <div className='auth-register-link'>
-                Don't have an account?
-                <a href='/register'> Create Account</a>
-              </div>
-
-              <div className='auth-security-note'>
-                <LockKeyhole size={15} />
-                Your account information stays protected.
-              </div>
-            </motion.div>
-          </div>
-        </div>
+        </section>
       </div>
+
+      {/* =================================
+          ERROR MESSAGE MODAL
+      ================================= */}
+
+      <AnimatePresence>
+        {notice.open && (
+          <motion.div
+            className='login-modal-overlay'
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={closeModal}
+          >
+            <motion.div
+              className='login-message-modal'
+              initial={{ opacity: 0, scale: 0.92, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92, y: 15 }}
+              transition={{ duration: 0.2 }}
+              onClick={e => e.stopPropagation()}
+            >
+              <button
+                type='button'
+                className='login-modal-close'
+                onClick={closeModal}
+                aria-label='Close message'
+              >
+                <X size={18} />
+              </button>
+
+              <div className='login-modal-icon'>
+                <AlertCircle size={27} />
+              </div>
+
+              <h3>{notice.title}</h3>
+
+              <p>{notice.message}</p>
+
+              <button
+                type='button'
+                className='login-modal-button'
+                onClick={closeModal}
+              >
+                Okay, Got It
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

@@ -13,6 +13,7 @@ import {
 
 // ========================================
 // 3D STUDY WORKSPACE
+// PEACH + CORAL + TEAL THEME
 // ========================================
 
 const StudyWorkspace = () => {
@@ -31,14 +32,14 @@ const StudyWorkspace = () => {
 
       <mesh position={[0, -1.15, 0]} castShadow receiveShadow>
         <boxGeometry args={[5.2, 0.18, 2.5]} />
-        <meshStandardMaterial color='#B99BEA' roughness={0.48} />
+        <meshStandardMaterial color='#F3C8B8' roughness={0.48} />
       </mesh>
 
       {/* DESK FRONT EDGE */}
 
       <mesh position={[0, -1.24, 1.23]}>
         <boxGeometry args={[5.2, 0.08, 0.08]} />
-        <meshStandardMaterial color='#9474CC' />
+        <meshStandardMaterial color='#E97860' />
       </mesh>
 
       {/* DESK LEGS */}
@@ -46,7 +47,7 @@ const StudyWorkspace = () => {
       {[-2.15, 2.15].map(x => (
         <mesh key={x} position={[x, -2.05, 0]}>
           <boxGeometry args={[0.14, 1.65, 0.14]} />
-          <meshStandardMaterial color='#8266B6' />
+          <meshStandardMaterial color='#C78F7E' />
         </mesh>
       ))}
 
@@ -56,8 +57,8 @@ const StudyWorkspace = () => {
         <mesh castShadow>
           <boxGeometry args={[2.35, 1.65, 0.13]} />
           <meshStandardMaterial
-            color='#29234D'
-            metalness={0.45}
+            color='#51413F'
+            metalness={0.35}
             roughness={0.3}
           />
         </mesh>
@@ -67,8 +68,8 @@ const StudyWorkspace = () => {
         <mesh position={[0, 0, 0.075]}>
           <boxGeometry args={[2.18, 1.47, 0.015]} />
           <meshStandardMaterial
-            color='#E8E8FF'
-            emissive='#7772DD'
+            color='#FFF8F4'
+            emissive='#F3C8B8'
             emissiveIntensity={0.12}
           />
         </mesh>
@@ -77,14 +78,14 @@ const StudyWorkspace = () => {
 
         <mesh position={[0, 0.57, 0.09]}>
           <boxGeometry args={[1.95, 0.12, 0.01]} />
-          <meshBasicMaterial color='#7164D9' />
+          <meshBasicMaterial color='#E97860' />
         </mesh>
 
         {/* SCREEN UI SIDEBAR */}
 
         <mesh position={[-0.78, -0.08, 0.09]}>
           <boxGeometry args={[0.34, 0.95, 0.01]} />
-          <meshBasicMaterial color='#D2D0FA' />
+          <meshBasicMaterial color='#FBE2D8' />
         </mesh>
 
         {/* SCREEN UI CARDS */}
@@ -92,7 +93,7 @@ const StudyWorkspace = () => {
         {[-0.25, 0.35].map(x => (
           <mesh key={x} position={[x, 0.2, 0.09]}>
             <boxGeometry args={[0.65, 0.42, 0.01]} />
-            <meshBasicMaterial color='#C2B9F5' />
+            <meshBasicMaterial color='#F3C8B8' />
           </mesh>
         ))}
 
@@ -100,19 +101,19 @@ const StudyWorkspace = () => {
 
         <mesh position={[0.28, -0.38, 0.09]}>
           <boxGeometry args={[1.1, 0.09, 0.01]} />
-          <meshBasicMaterial color='#18B6A4' />
+          <meshBasicMaterial color='#168F83' />
         </mesh>
 
         {/* MONITOR STAND */}
 
         <mesh position={[0, -0.94, -0.03]}>
           <boxGeometry args={[0.22, 0.55, 0.18]} />
-          <meshStandardMaterial color='#65558F' />
+          <meshStandardMaterial color='#B77B6B' />
         </mesh>
 
         <mesh position={[0, -1.19, 0.02]}>
           <boxGeometry args={[0.85, 0.09, 0.5]} />
-          <meshStandardMaterial color='#65558F' />
+          <meshStandardMaterial color='#B77B6B' />
         </mesh>
       </group>
 
@@ -121,7 +122,7 @@ const StudyWorkspace = () => {
       <group position={[-0.15, -1.02, 0.75]} rotation={[-0.08, 0, 0]}>
         <mesh>
           <boxGeometry args={[1.65, 0.08, 0.55]} />
-          <meshStandardMaterial color='#F4F0FF' roughness={0.4} />
+          <meshStandardMaterial color='#FFFAF7' roughness={0.4} />
         </mesh>
 
         {Array.from({ length: 3 }).map((_, row) =>
@@ -131,7 +132,7 @@ const StudyWorkspace = () => {
               position={[-0.72 + col * 0.16, 0.047, -0.19 + row * 0.16]}
             >
               <boxGeometry args={[0.12, 0.025, 0.11]} />
-              <meshStandardMaterial color='#A99BD1' />
+              <meshStandardMaterial color='#E8B8A8' />
             </mesh>
           ))
         )}
@@ -141,7 +142,7 @@ const StudyWorkspace = () => {
 
       <mesh position={[1.05, -1.02, 0.72]} rotation={[0, -0.2, 0]}>
         <capsuleGeometry args={[0.13, 0.17, 6, 12]} />
-        <meshStandardMaterial color='#F7F3FF' />
+        <meshStandardMaterial color='#FFFAF7' />
       </mesh>
 
       {/* BOOK STACK */}
@@ -149,17 +150,17 @@ const StudyWorkspace = () => {
       <group position={[-1.95, -0.96, 0.48]}>
         <mesh position={[0, 0, 0]}>
           <boxGeometry args={[0.9, 0.16, 0.72]} />
-          <meshStandardMaterial color='#18B6A4' />
+          <meshStandardMaterial color='#168F83' />
         </mesh>
 
         <mesh position={[0.04, 0.16, 0]} rotation={[0, 0.04, 0]}>
           <boxGeometry args={[0.92, 0.15, 0.72]} />
-          <meshStandardMaterial color='#8065D8' />
+          <meshStandardMaterial color='#E97860' />
         </mesh>
 
         <mesh position={[-0.02, 0.31, 0]} rotation={[0, -0.04, 0]}>
           <boxGeometry args={[0.88, 0.14, 0.72]} />
-          <meshStandardMaterial color='#F4B85B' />
+          <meshStandardMaterial color='#F4C7A8' />
         </mesh>
       </group>
 
@@ -173,13 +174,13 @@ const StudyWorkspace = () => {
 
         <mesh position={[0, 0.025, 0]}>
           <boxGeometry args={[0.025, 0.015, 0.58]} />
-          <meshStandardMaterial color='#B5A7D9' />
+          <meshStandardMaterial color='#D9A99A' />
         </mesh>
 
         {Array.from({ length: 4 }).map((_, i) => (
           <mesh key={i} position={[0, 0.04, -0.2 + i * 0.12]}>
             <boxGeometry args={[0.7, 0.008, 0.008]} />
-            <meshBasicMaterial color='#B9B5D9' />
+            <meshBasicMaterial color='#E8B8A8' />
           </mesh>
         ))}
       </group>
@@ -188,22 +189,24 @@ const StudyWorkspace = () => {
 
       <mesh position={[2.15, -0.94, 0.85]} rotation={[0, 0, -0.3]}>
         <cylinderGeometry args={[0.025, 0.025, 0.55, 12]} />
-        <meshStandardMaterial color='#7560D9' metalness={0.5} />
+        <meshStandardMaterial color='#E97860' metalness={0.5} />
       </mesh>
 
-      {/* TABLE LAMP BASE */}
+      {/* TABLE LAMP */}
 
       <group position={[2.15, -0.5, -0.55]}>
+        {/* LAMP BASE */}
+
         <mesh position={[0, -0.53, 0]}>
           <cylinderGeometry args={[0.3, 0.35, 0.12, 32]} />
-          <meshStandardMaterial color='#18B6A4' />
+          <meshStandardMaterial color='#168F83' />
         </mesh>
 
         {/* LAMP ARM */}
 
         <mesh position={[0, -0.08, 0]}>
           <cylinderGeometry args={[0.045, 0.045, 0.85, 16]} />
-          <meshStandardMaterial color='#8065D8' />
+          <meshStandardMaterial color='#E97860' />
         </mesh>
 
         {/* LAMP SHADE */}
@@ -211,14 +214,14 @@ const StudyWorkspace = () => {
         <mesh position={[0, 0.42, 0]}>
           <coneGeometry args={[0.38, 0.48, 32, 1, true]} />
           <meshStandardMaterial
-            color='#F5C36D'
+            color='#F4C7A8'
             side={2}
-            emissive='#F5C36D'
+            emissive='#F4C7A8'
             emissiveIntensity={0.15}
           />
         </mesh>
 
-        <pointLight position={[0, 0.2, 0.25]} intensity={1.2} color='#FFE1A3' />
+        <pointLight position={[0, 0.2, 0.25]} intensity={1.2} color='#FFE1C9' />
       </group>
 
       {/* PLANT POT */}
@@ -226,7 +229,7 @@ const StudyWorkspace = () => {
       <group position={[-2.05, -0.48, -0.55]}>
         <mesh position={[0, -0.38, 0]}>
           <cylinderGeometry args={[0.22, 0.16, 0.45, 24]} />
-          <meshStandardMaterial color='#B58BE4' />
+          <meshStandardMaterial color='#E9A18C' />
         </mesh>
 
         {/* PLANT STEMS */}
@@ -238,7 +241,7 @@ const StudyWorkspace = () => {
             rotation={[0, 0, (i - 1) * 0.25]}
           >
             <cylinderGeometry args={[0.018, 0.025, 0.65, 10]} />
-            <meshStandardMaterial color='#218F78' />
+            <meshStandardMaterial color='#168F83' />
           </mesh>
         ))}
 
@@ -260,26 +263,26 @@ const StudyWorkspace = () => {
 
       <mesh position={[0, -0.1, -1.8]}>
         <boxGeometry args={[1.65, 1.9, 0.18]} />
-        <meshStandardMaterial color='#8D79C5' roughness={0.5} />
+        <meshStandardMaterial color='#D99582' roughness={0.5} />
       </mesh>
 
       {/* CHAIR SEAT */}
 
       <mesh position={[0, -1.1, -1.35]}>
         <boxGeometry args={[1.75, 0.2, 1]} />
-        <meshStandardMaterial color='#A995D7' roughness={0.5} />
+        <meshStandardMaterial color='#F0B9A7' roughness={0.5} />
       </mesh>
 
       {/* CHAIR SUPPORT */}
 
       <mesh position={[0, -1.65, -1.35]}>
         <cylinderGeometry args={[0.07, 0.07, 0.9, 16]} />
-        <meshStandardMaterial color='#6F638D' metalness={0.5} />
+        <meshStandardMaterial color='#A87D70' metalness={0.5} />
       </mesh>
 
       <mesh position={[0, -2.08, -1.35]}>
         <cylinderGeometry args={[0.5, 0.5, 0.08, 24]} />
-        <meshStandardMaterial color='#6F638D' />
+        <meshStandardMaterial color='#A87D70' />
       </mesh>
     </group>
   )
@@ -381,13 +384,14 @@ const HeroSection = () => {
                 position={[4, 7, 5]}
                 intensity={2.4}
                 castShadow
+                color='#FFF1E9'
               />
 
-              <pointLight position={[-3, 3, 2]} color='#A88AFF' intensity={2} />
+              <pointLight position={[-3, 3, 2]} color='#FFAD91' intensity={2} />
 
               <pointLight
                 position={[3, 2, -2]}
-                color='#18B6A4'
+                color='#69DDC9'
                 intensity={1.5}
               />
 

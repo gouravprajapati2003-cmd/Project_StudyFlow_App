@@ -7,7 +7,8 @@ const {
   getMyProfile,
   updateMyProfile,
   uploadProfilePhoto,
-  changePassword
+  changePassword,
+  removeProfilePhoto
 } = require('../controllers/authController')
 
 const {
@@ -57,6 +58,8 @@ router.put(
   upload.single('profilePhoto'),
   uploadProfilePhoto
 )
+
+router.delete('/remove-profile-photo', authMiddleware, removeProfilePhoto)
 
 router.put(
   '/change-password',

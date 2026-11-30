@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
+import '../../styles/ForgotPassword.css'
 
 import {
   GraduationCap,
@@ -12,10 +13,14 @@ import {
   ArrowLeft,
   ArrowRight,
   ShieldCheck,
-  CheckCircle2
+  CheckCircle2,
+  X,
+  AlertCircle,
+  Info
 } from 'lucide-react'
 
 import API from '../../services/api'
+import { useTheme } from '../../context/ThemeContext'
 
 const countryCodes = [
   { code: '+91', country: 'IN' },
@@ -29,6 +34,8 @@ const countryCodes = [
 ]
 
 const ForgotPassword = () => {
+  const { activeTheme } = useTheme()
+
   const [step, setStep] = useState(1)
   const [method, setMethod] = useState('email')
   const [countryCode, setCountryCode] = useState('+91')
@@ -49,13 +56,16 @@ const ForgotPassword = () => {
   const [loading, setLoading] = useState(false)
 
   const fullMobileNumber = `${countryCode}${mobileNumber}`
-
   const recoveryValue = method === 'email' ? email : fullMobileNumber
+
+  const closeMessage = () => {
+    setError('')
+    setInfo('')
+  }
 
   const handleMethodChange = value => {
     setMethod(value)
-    setError('')
-    setInfo('')
+    closeMessage()
     setOtp('')
     setResetToken('')
   }
@@ -63,8 +73,7 @@ const ForgotPassword = () => {
   // STEP 1: SEND OTP
   const handleSendOTP = async e => {
     e.preventDefault()
-    setError('')
-    setInfo('')
+    closeMessage()
 
     if (method === 'email' && !email.trim()) {
       setError('Please enter your registered email address.')
@@ -98,10 +107,10 @@ const ForgotPassword = () => {
 
       const response = await API.post(endpoint, payload)
 
-      setInfo(response.data.message || 'OTP sent successfully.')
       setOtp('')
       setResetToken('')
       setStep(2)
+      setInfo(response.data.message || 'OTP sent successfully.')
     } catch (err) {
       setError(
         err.response?.data?.message || 'Unable to send OTP. Please try again.'
@@ -114,8 +123,7 @@ const ForgotPassword = () => {
   // STEP 2: VERIFY OTP
   const handleVerifyOTP = async e => {
     e.preventDefault()
-    setError('')
-    setInfo('')
+    closeMessage()
 
     const validOTP =
       method === 'email' ? /^[A-Za-z0-9]{6}$/.test(otp) : /^\d{6}$/.test(otp)
@@ -139,14 +147,8 @@ const ForgotPassword = () => {
 
       const payload =
         method === 'email'
-          ? {
-              email: email.trim().toLowerCase(),
-              otp
-            }
-          : {
-              mobileNumber: fullMobileNumber,
-              otp
-            }
+          ? { email: email.trim().toLowerCase(), otp }
+          : { mobileNumber: fullMobileNumber, otp }
 
       const response = await API.post(endpoint, payload)
 
@@ -155,8 +157,8 @@ const ForgotPassword = () => {
       }
 
       setResetToken(response.data.resetToken)
-      setInfo(response.data.message || 'OTP verified successfully.')
       setStep(3)
+      setInfo(response.data.message || 'OTP verified successfully.')
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -171,8 +173,7 @@ const ForgotPassword = () => {
   // STEP 3: RESET PASSWORD
   const handleResetPassword = async e => {
     e.preventDefault()
-    setError('')
-    setInfo('')
+    closeMessage()
 
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.')
@@ -207,8 +208,8 @@ const ForgotPassword = () => {
 
       const response = await API.post('/auth/forgot-password/reset', payload)
 
-      setInfo(response.data.message || 'Password reset successfully.')
       setStep(4)
+      setInfo(response.data.message || 'Password reset successfully.')
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -221,9 +222,8 @@ const ForgotPassword = () => {
 
   // RESEND OTP
   const handleResendOTP = async () => {
+    closeMessage()
     setOtp('')
-    setError('')
-    setInfo('')
 
     try {
       setLoading(true)
@@ -253,66 +253,20 @@ const ForgotPassword = () => {
   const handleBack = () => {
     if (loading) return
 
+    closeMessage()
     setStep(current => Math.max(1, current - 1))
-    setError('')
-    setInfo('')
   }
 
   return (
-    <div className='forgot-page'>
+    <div
+      className={`forgot-page ${
+        activeTheme === 'dark' ? 'forgot-dark' : 'forgot-light'
+      }`}
+    >
       <div className='forgot-layout'>
-        {/* LEFT PANEL */}
+        {/* LEFT SIDE - FORGOT PASSWORD FORM */}
+
         <section className='forgot-left'>
-          <Link to='/' className='forgot-brand'>
-            <span className='forgot-brand-icon'>
-              <GraduationCap size={27} />
-            </span>
-
-            <span>
-              Study<span>Flow</span>
-            </span>
-          </Link>
-
-          <motion.div
-            className='forgot-left-content'
-            initial={{ opacity: 0, x: -25 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.6 }}
-          >
-            <span className='forgot-tag'>YOUR ACCOUNT, YOUR CONTROL</span>
-
-            <h1>
-              Get Back
-              <br />
-              On Track
-              <br />
-              <span>With StudyFlow.</span>
-            </h1>
-
-            <p>
-              A forgotten password shouldn't stop your progress. Recover your
-              account using your registered email or mobile number.
-            </p>
-
-            <div className='forgot-benefit'>
-              <div className='forgot-benefit-icon'>
-                <ShieldCheck size={22} />
-              </div>
-
-              <div>
-                <strong>Secure Account Recovery</strong>
-                <p>Choose your preferred verification method.</p>
-              </div>
-            </div>
-          </motion.div>
-
-          <div className='forgot-copyright'>
-            © {new Date().getFullYear()} StudyFlow. All rights reserved.
-          </div>
-        </section>
-
-        {/* RIGHT PANEL */}
-        <section className='forgot-right'>
           <motion.div
             className='forgot-card'
             key={step}
@@ -320,7 +274,17 @@ const ForgotPassword = () => {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35 }}
           >
+            {/* BACK TO LOGIN */}
+
+            {step !== 4 && (
+              <Link to='/login' className='forgot-top-back'>
+                <ArrowLeft size={17} />
+                Back to Login
+              </Link>
+            )}
+
             {/* PROGRESS */}
+
             {step !== 4 && (
               <div className='forgot-progress'>
                 {[1, 2, 3].map(item => (
@@ -334,7 +298,8 @@ const ForgotPassword = () => {
               </div>
             )}
 
-            {/* STEP 1: SELECT RECOVERY METHOD */}
+            {/* STEP 1 */}
+
             {step === 1 && (
               <>
                 <div className='forgot-heading'>
@@ -343,7 +308,6 @@ const ForgotPassword = () => {
                   </div>
 
                   <span>ACCOUNT RECOVERY</span>
-
                   <h2>Forgot Password?</h2>
 
                   <p>Choose how you want to receive your verification OTP.</p>
@@ -404,7 +368,7 @@ const ForgotPassword = () => {
                           value={email}
                           onChange={e => {
                             setEmail(e.target.value)
-                            setError('')
+                            closeMessage()
                           }}
                           autoComplete='email'
                           required
@@ -425,7 +389,7 @@ const ForgotPassword = () => {
                           value={countryCode}
                           onChange={e => {
                             setCountryCode(e.target.value)
-                            setError('')
+                            closeMessage()
                           }}
                           aria-label='Country code'
                         >
@@ -445,7 +409,7 @@ const ForgotPassword = () => {
                             setMobileNumber(
                               e.target.value.replace(/\D/g, '').slice(0, 14)
                             )
-                            setError('')
+                            closeMessage()
                           }}
                           autoComplete='tel-national'
                           inputMode='numeric'
@@ -467,14 +431,14 @@ const ForgotPassword = () => {
                     disabled={loading}
                   >
                     {loading ? 'Sending OTP...' : 'Send OTP'}
-
                     {!loading && <ArrowRight size={19} />}
                   </button>
                 </form>
               </>
             )}
 
-            {/* STEP 2: VERIFY OTP */}
+            {/* STEP 2 */}
+
             {step === 2 && (
               <>
                 <div className='forgot-heading'>
@@ -487,7 +451,6 @@ const ForgotPassword = () => {
                   </div>
 
                   <span>VERIFICATION</span>
-
                   <h2>Verify OTP</h2>
 
                   <p>
@@ -524,7 +487,7 @@ const ForgotPassword = () => {
                               : e.target.value.replace(/\D/g, '').slice(0, 6)
 
                           setOtp(value)
-                          setError('')
+                          closeMessage()
                         }}
                         inputMode={method === 'email' ? 'text' : 'numeric'}
                         maxLength={6}
@@ -540,7 +503,6 @@ const ForgotPassword = () => {
                     disabled={loading}
                   >
                     {loading ? 'Verifying...' : 'Verify OTP'}
-
                     {!loading && <ArrowRight size={19} />}
                   </button>
                 </form>
@@ -558,7 +520,8 @@ const ForgotPassword = () => {
               </>
             )}
 
-            {/* STEP 3: RESET PASSWORD */}
+            {/* STEP 3 */}
+
             {step === 3 && (
               <>
                 <div className='forgot-heading'>
@@ -567,7 +530,6 @@ const ForgotPassword = () => {
                   </div>
 
                   <span>CREATE NEW PASSWORD</span>
-
                   <h2>Reset Password</h2>
 
                   <p>Set a new password for your StudyFlow account.</p>
@@ -587,7 +549,7 @@ const ForgotPassword = () => {
                         value={password}
                         onChange={e => {
                           setPassword(e.target.value)
-                          setError('')
+                          closeMessage()
                         }}
                         minLength={8}
                         autoComplete='new-password'
@@ -621,7 +583,7 @@ const ForgotPassword = () => {
                         value={confirmPassword}
                         onChange={e => {
                           setConfirmPassword(e.target.value)
-                          setError('')
+                          closeMessage()
                         }}
                         autoComplete='new-password'
                         required
@@ -649,14 +611,14 @@ const ForgotPassword = () => {
                     disabled={loading}
                   >
                     {loading ? 'Resetting Password...' : 'Reset Password'}
-
                     {!loading && <ArrowRight size={19} />}
                   </button>
                 </form>
               </>
             )}
 
-            {/* STEP 4: SUCCESS */}
+            {/* STEP 4 */}
+
             {step === 4 && (
               <div className='forgot-success'>
                 <div className='forgot-success-icon'>
@@ -664,7 +626,6 @@ const ForgotPassword = () => {
                 </div>
 
                 <span>PASSWORD RESET COMPLETE</span>
-
                 <h2>All Done!</h2>
 
                 <p>
@@ -679,20 +640,8 @@ const ForgotPassword = () => {
               </div>
             )}
 
-            {/* API ERROR / SUCCESS MESSAGE */}
-            {error && (
-              <div className='forgot-error' role='alert'>
-                {error}
-              </div>
-            )}
-
-            {info && (
-              <div className='forgot-info' role='status'>
-                {info}
-              </div>
-            )}
-
             {/* BOTTOM NAVIGATION */}
+
             {step !== 4 && (
               <div className='forgot-back'>
                 <button
@@ -701,15 +650,131 @@ const ForgotPassword = () => {
                   disabled={step === 1 || loading}
                 >
                   <ArrowLeft size={16} />
-                  Back
+                  Previous Step
                 </button>
 
-                <Link to='/login'>Back to Login</Link>
+                <span>Secure Account Recovery</span>
               </div>
             )}
           </motion.div>
         </section>
+
+        {/* RIGHT SIDE - INFORMATION PANEL */}
+
+        <section className='forgot-right'>
+          <div className='forgot-info-panel'>
+            <Link to='/login' className='forgot-brand'>
+              <span className='forgot-brand-icon'>
+                <GraduationCap size={27} />
+              </span>
+
+              <span className='forgot-brand-name'>
+                Study<span>Flow</span>
+              </span>
+            </Link>
+
+            <motion.div
+              className='forgot-right-content'
+              initial={{ opacity: 0, x: 25 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.6 }}
+            >
+              <span className='forgot-tag'>YOUR ACCOUNT, YOUR CONTROL</span>
+
+              <h1>
+                Get Back
+                <br />
+                On Track
+                <br />
+                <span>With StudyFlow.</span>
+              </h1>
+
+              <p>
+                A forgotten password shouldn't stop your progress. Recover your
+                account using your registered email or mobile number.
+              </p>
+
+              <div className='forgot-benefit'>
+                <div className='forgot-benefit-icon'>
+                  <ShieldCheck size={22} />
+                </div>
+
+                <div>
+                  <strong>Secure Account Recovery</strong>
+                  <p>Choose your preferred verification method.</p>
+                </div>
+              </div>
+
+              <div className='forgot-benefit forgot-second-benefit'>
+                <div className='forgot-benefit-icon'>
+                  <CheckCircle2 size={22} />
+                </div>
+
+                <div>
+                  <strong>Simple Verification</strong>
+                  <p>Verify your identity and create a new password.</p>
+                </div>
+              </div>
+            </motion.div>
+
+            <div className='forgot-copyright'>
+              © {new Date().getFullYear()} StudyFlow. All rights reserved.
+            </div>
+          </div>
+        </section>
       </div>
+
+      {/* MESSAGE MODAL */}
+
+      <AnimatePresence>
+        {(error || info) && (
+          <motion.div
+            className='forgot-modal-overlay'
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={closeMessage}
+          >
+            <motion.div
+              className={`forgot-message-modal ${
+                error ? 'error-modal' : 'info-modal'
+              }`}
+              initial={{ opacity: 0, y: 18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.96 }}
+              transition={{ duration: 0.2 }}
+              onClick={e => e.stopPropagation()}
+              role='alertdialog'
+              aria-modal='true'
+            >
+              <button
+                type='button'
+                className='forgot-modal-close'
+                onClick={closeMessage}
+                aria-label='Close message'
+              >
+                <X size={18} />
+              </button>
+
+              <div className='forgot-modal-icon'>
+                {error ? <AlertCircle size={27} /> : <Info size={27} />}
+              </div>
+
+              <h3>{error ? 'Something went wrong' : 'Information'}</h3>
+
+              <p>{error || info}</p>
+
+              <button
+                type='button'
+                className='forgot-modal-button'
+                onClick={closeMessage}
+              >
+                Okay
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

@@ -14,7 +14,9 @@ import Footer from './components/layout/Footer'
 import Login from './pages/auth/Login'
 import Register from './pages/auth/Register'
 import ForgotPassword from './pages/auth/ForgotPassword'
+
 import Dashboard from './pages/dashboard/Dashboard'
+import Profile from './pages/profile/Profile'
 
 // Home Page
 const HomePage = () => {
@@ -105,6 +107,15 @@ function AppRoutes () {
         element={
           <ProtectedRoute>
             <Dashboard />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/profile'
+        element={
+          <ProtectedRoute>
+            <Profile />
           </ProtectedRoute>
         }
       />
