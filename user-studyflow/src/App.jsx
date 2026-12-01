@@ -17,6 +17,13 @@ import ForgotPassword from './pages/auth/ForgotPassword'
 
 import Dashboard from './pages/dashboard/Dashboard'
 import Profile from './pages/profile/Profile'
+import Subjects from './pages/subjects/Subjects'
+import Tasks from './pages/tasks/Tasks'
+import Schedule from './pages/timetable/Schedule'
+import DailyRoutine from './pages/routine/DailyRoutine'
+import Analytics from './pages/analytics/Analytics'
+import Settings from './pages/settings/Settings'
+import Notifications from './pages/notifications/Notifications'
 
 // Home Page
 const HomePage = () => {
@@ -116,6 +123,69 @@ function AppRoutes () {
         element={
           <ProtectedRoute>
             <Profile />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/subjects'
+        element={
+          <ProtectedRoute>
+            <Subjects />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/tasks'
+        element={
+          <ProtectedRoute>
+            <Tasks />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/schedule'
+        element={
+          <ProtectedRoute>
+            <Schedule />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/routine'
+        element={
+          <ProtectedRoute>
+            <DailyRoutine />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/analytics'
+        element={
+          <ProtectedRoute>
+            <Analytics />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/settings'
+        element={
+          <ProtectedRoute>
+            <Settings />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path='/dashboard/notifications'
+        element={
+          <ProtectedRoute>
+            <Notifications />
           </ProtectedRoute>
         }
       />

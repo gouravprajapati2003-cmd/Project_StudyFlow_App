@@ -5,10 +5,11 @@ import {
   BookOpen,
   ClipboardList,
   BarChart3,
- // UserRound,
   Settings,
   GraduationCap,
-  X
+  X,
+  Sun,
+  Bell
 } from 'lucide-react'
 
 const menuItems = [
@@ -21,6 +22,11 @@ const menuItems = [
     title: 'My Schedule',
     path: '/dashboard/schedule',
     icon: CalendarDays
+  },
+  {
+    title: 'Daily Routine',
+    path: '/dashboard/routine',
+    icon: Sun
   },
   {
     title: 'Subjects',
@@ -47,13 +53,13 @@ const DashboardSidebar = ({ isOpen, closeSidebar }) => {
       )}
 
       <aside className={`dashboard-sidebar ${isOpen ? 'sidebar-open' : ''}`}>
-        {/* Logo */}
+        {/* FIXED BRAND SECTION */}
         <div className='dashboard-sidebar-top'>
           <div className='navbar-brand study-logo'>
-            {' '}
             <span className='logo-icon'>
               <GraduationCap size={27} />
             </span>
+
             <span>
               Study<span className='gradient-text'>Flow</span>
             </span>
@@ -68,47 +74,59 @@ const DashboardSidebar = ({ isOpen, closeSidebar }) => {
           </button>
         </div>
 
-        {/* Main Menu */}
-        <div className='sidebar-section-label'>MAIN MENU</div>
+        {/* SCROLLABLE MENU SECTION */}
+        <div className='dashboard-sidebar-scroll'>
+          <div className='sidebar-section-label'>MAIN MENU</div>
 
-        <nav className='dashboard-sidebar-menu'>
-          {menuItems.map(item => {
-            const Icon = item.icon
+          <nav className='dashboard-sidebar-menu'>
+            {menuItems.map(item => {
+              const Icon = item.icon
 
-            return (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                end={item.path === '/dashboard'}
-                className={({ isActive }) =>
-                  `dashboard-menu-link ${isActive ? 'active' : ''}`
-                }
-                onClick={closeSidebar}
-              >
-                <Icon size={19} />
-                <span>{item.title}</span>
-              </NavLink>
-            )
-          })}
-        </nav>
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  end={item.path === '/dashboard'}
+                  className={({ isActive }) =>
+                    `dashboard-menu-link ${isActive ? 'active' : ''}`
+                  }
+                  onClick={closeSidebar}
+                >
+                  <Icon size={19} />
+                  <span>{item.title}</span>
+                </NavLink>
+              )
+            })}
+          </nav>
 
-        {/* Preferences */}
-        <div className='sidebar-section-label sidebar-tools-label'>
-          PREFERENCES
+          <div className='sidebar-section-label sidebar-tools-label'>
+            PREFERENCES
+          </div>
+
+          <nav className='dashboard-sidebar-menu'>
+            <NavLink
+              to='/dashboard/notifications'
+              className={({ isActive }) =>
+                `dashboard-menu-link ${isActive ? 'active' : ''}`
+              }
+              onClick={closeSidebar}
+            >
+              <Bell size={19} />
+              <span>Notifications</span>
+            </NavLink>
+
+            <NavLink
+              to='/dashboard/settings'
+              className={({ isActive }) =>
+                `dashboard-menu-link ${isActive ? 'active' : ''}`
+              }
+              onClick={closeSidebar}
+            >
+              <Settings size={19} />
+              <span>Settings</span>
+            </NavLink>
+          </nav>
         </div>
-
-        <nav className='dashboard-sidebar-menu'>
-          <NavLink
-            to='/dashboard/settings'
-            className={({ isActive }) =>
-              `dashboard-menu-link ${isActive ? 'active' : ''}`
-            }
-            onClick={closeSidebar}
-          >
-            <Settings size={19} />
-            <span>Settings</span>
-          </NavLink>
-        </nav>
       </aside>
     </>
   )
