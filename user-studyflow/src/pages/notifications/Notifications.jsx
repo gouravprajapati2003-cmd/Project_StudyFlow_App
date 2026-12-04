@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Bell,
@@ -10,222 +10,121 @@ import {
   Trash2,
   Search,
   ClipboardList,
-  BookOpen,
   Sun,
   AlertTriangle,
   Inbox,
-  Filter,
-  ArrowUpRight,
-  Settings2
+  Settings2,
+  RefreshCw
 } from 'lucide-react'
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import { useTheme } from '../../context/ThemeContext'
+import {
+  fetchGeneratedNotifications,
+  readNotificationState,
+  saveNotificationState,
+  getLocalDate
+} from '../../utils/notificationUtils'
+
 import '../../styles/Notifications.css'
-
-const TASKS_KEY = 'studyflow_tasks'
-const SCHEDULE_KEY = 'studyflow_personal_schedule'
-const ROUTINE_KEY = 'studyflow_daily_routine'
-const STATE_KEY = 'studyflow_notification_state'
-
-const readArray = key => {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || '[]')
-    return Array.isArray(value) ? value : []
-  } catch {
-    return []
-  }
-}
-
-const readState = () => {
-  try {
-    const value = JSON.parse(localStorage.getItem(STATE_KEY) || '{}')
-    return {
-      readIds: Array.isArray(value.readIds) ? value.readIds : [],
-      deletedIds: Array.isArray(value.deletedIds) ? value.deletedIds : []
-    }
-  } catch {
-    return { readIds: [], deletedIds: [] }
-  }
-}
-
-const localDateKey = date => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-const todayKey = localDateKey(new Date())
-const weekday = new Date().getDay()
-
-const formatDate = value => {
-  if (!value) return 'Date not set'
-  const date = new Date(`${value}T00:00:00`)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric'
-  })
-}
-
-const formatTime = value => {
-  if (!value) return ''
-  const [hours, minutes] = value.split(':').map(Number)
-  const date = new Date()
-  date.setHours(hours || 0, minutes || 0, 0, 0)
-  return date.toLocaleTimeString('en-IN', {
-    hour: 'numeric',
-    minute: '2-digit'
-  })
-}
-
-const getGeneratedNotifications = () => {
-  const tasks = readArray(TASKS_KEY)
-  const schedule = readArray(SCHEDULE_KEY)
-  const routines = readArray(ROUTINE_KEY)
-  const items = []
-
-  tasks.forEach(task => {
-    if (task.status === 'Completed' || !task.dueDate) return
-    const daysAway = Math.round(
-      (new Date(`${task.dueDate}T00:00:00`) -
-        new Date(`${todayKey}T00:00:00`)) /
-        86400000
-    )
-    if (daysAway > 3) return
-
-    items.push({
-      id: `task-${task.id}`,
-      type: 'task',
-      title:
-        daysAway < 0
-          ? 'Task is overdue'
-          : daysAway === 0
-          ? 'Task due today'
-          : 'Task deadline coming up',
-      message: `${task.title} · ${task.subject || 'Personal task'}`,
-      detail: `Due ${formatDate(task.dueDate)}${
-        task.priority ? ` · ${task.priority} priority` : ''
-      }`,
-      date: task.dueDate,
-      time: '09:00',
-      priority: task.priority || 'Medium',
-      source: 'My Tasks'
-    })
-  })
-
-  schedule.forEach(activity => {
-    const date = activity.date || activity.activityDate || activity.startDate
-    const repeat = String(activity.repeat || 'Never').toLowerCase()
-    const days =
-      activity.days || activity.repeatDays || activity.selectedDays || []
-    const happensToday =
-      date === todayKey ||
-      repeat === 'daily' ||
-      (repeat === 'weekly' &&
-        days.some(
-          day =>
-            Number(day) === weekday ||
-            String(day).toLowerCase().slice(0, 3) ===
-              ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][weekday]
-        ))
-    if (!happensToday) return
-
-    const startTime =
-      activity.startTime || activity.start || activity.from || ''
-    const title =
-      activity.title || activity.activity || activity.name || 'Study session'
-    const completed =
-      activity.completed === true ||
-      (Array.isArray(activity.completedDates) &&
-        activity.completedDates.includes(todayKey))
-    if (completed) return
-
-    items.push({
-      id: `schedule-${activity.id}`,
-      type: 'schedule',
-      title: 'Scheduled activity',
-      message: title,
-      detail: `${activity.subject ? `${activity.subject} · ` : ''}${
-        formatTime(startTime) || 'Today'
-      }`,
-      date: todayKey,
-      time: startTime || '23:59',
-      priority: 'Medium',
-      source: 'My Schedule'
-    })
-  })
-
-  routines.forEach(routine => {
-    const days = routine.days || []
-    if (days.length && !days.some(day => Number(day) === weekday)) return
-    if (routine.completedDates?.includes?.(todayKey)) return
-
-    items.push({
-      id: `routine-${routine.id}`,
-      type: 'routine',
-      title: 'Daily routine reminder',
-      message: routine.title || 'Routine activity',
-      detail: `${routine.category || 'Personal'} · ${formatTime(
-        routine.startTime
-      )}`,
-      date: todayKey,
-      time: routine.startTime || '23:59',
-      priority: 'Low',
-      source: 'Daily Routine'
-    })
-  })
-
-  return items.sort((a, b) =>
-    `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)
-  )
-}
 
 const FILTERS = ['All', 'Unread', 'Read', 'Tasks', 'Schedule', 'Routine']
 
 const Notifications = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [refreshKey, setRefreshKey] = useState(0)
-  const [notificationState, setNotificationState] = useState(readState)
+  const [notifications, setNotifications] = useState([])
+  const [notificationState, setNotificationState] = useState(() =>
+    readNotificationState()
+  )
+
   const [activeFilter, setActiveFilter] = useState('All')
   const [searchTerm, setSearchTerm] = useState('')
   const [showPreferences, setShowPreferences] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState('')
+
   const { activeTheme } = useTheme()
 
-  useEffect(() => {
-    const refresh = () => {
-      setRefreshKey(value => value + 1)
-      setNotificationState(readState())
-    }
-    window.addEventListener('focus', refresh)
-    window.addEventListener('storage', refresh)
-    return () => {
-      window.removeEventListener('focus', refresh)
-      window.removeEventListener('storage', refresh)
+  const refreshNotifications = useCallback(async (showLoader = true) => {
+    if (showLoader) setLoading(true)
+    setRefreshing(true)
+    setError('')
+
+    try {
+      const data = await fetchGeneratedNotifications()
+      setNotifications(data)
+    } catch (err) {
+      console.error('Notifications loading error:', err)
+
+      setError(
+        err.response?.data?.message ||
+          'Unable to load notifications. Please try again.'
+      )
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
     }
   }, [])
 
   useEffect(() => {
-    localStorage.setItem(STATE_KEY, JSON.stringify(notificationState))
+    refreshNotifications()
+
+    const handleFocus = () => {
+      refreshNotifications(false)
+      setNotificationState(readNotificationState())
+    }
+
+    const handleStorage = () => {
+      setNotificationState(readNotificationState())
+    }
+
+    const handleNotificationRefresh = () => {
+      refreshNotifications(false)
+    }
+
+    window.addEventListener('focus', handleFocus)
+    window.addEventListener('storage', handleStorage)
+    window.addEventListener(
+      'studyflow:refresh-notifications',
+      handleNotificationRefresh
+    )
+
+    return () => {
+      window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('storage', handleStorage)
+      window.removeEventListener(
+        'studyflow:refresh-notifications',
+        handleNotificationRefresh
+      )
+    }
+  }, [refreshNotifications])
+
+  useEffect(() => {
+    saveNotificationState(notificationState)
+
+    window.dispatchEvent(
+      new CustomEvent('studyflow:notification-state-updated')
+    )
   }, [notificationState])
 
-  const notifications = useMemo(() => {
-    const generated = getGeneratedNotifications()
-    return generated
+  const visibleNotifications = useMemo(() => {
+    return notifications
       .filter(item => !notificationState.deletedIds.includes(item.id))
       .map(item => ({
         ...item,
         isRead: notificationState.readIds.includes(item.id)
       }))
-  }, [refreshKey, notificationState])
+  }, [notifications, notificationState])
 
-  const unreadCount = notifications.filter(item => !item.isRead).length
-  const todayCount = notifications.filter(item => item.date === todayKey).length
+  const unreadCount = visibleNotifications.filter(item => !item.isRead).length
 
-  const filteredNotifications = notifications.filter(item => {
+  const todayCount = visibleNotifications.filter(
+    item => item.date === getLocalDate()
+  ).length
+
+  const filteredNotifications = visibleNotifications.filter(item => {
     const matchesFilter =
       activeFilter === 'All' ||
       (activeFilter === 'Unread' && !item.isRead) ||
@@ -235,6 +134,7 @@ const Notifications = () => {
       (activeFilter === 'Routine' && item.type === 'routine')
 
     const search = searchTerm.trim().toLowerCase()
+
     const matchesSearch =
       !search ||
       `${item.title} ${item.message} ${item.detail} ${item.source}`
@@ -257,7 +157,10 @@ const Notifications = () => {
     setNotificationState(previous => ({
       ...previous,
       readIds: [
-        ...new Set([...previous.readIds, ...notifications.map(item => item.id)])
+        ...new Set([
+          ...previous.readIds,
+          ...visibleNotifications.map(item => item.id)
+        ])
       ]
     }))
   }
@@ -265,17 +168,20 @@ const Notifications = () => {
   const deleteNotification = id => {
     setNotificationState(previous => ({
       ...previous,
-      deletedIds: [...new Set([...previous.deletedIds, id])]
+      deletedIds: [...new Set([...previous.deletedIds, id])],
+      readIds: previous.readIds.filter(itemId => itemId !== id)
     }))
   }
 
   const clearRead = () => {
-    const readItems = notifications
+    const readIds = visibleNotifications
       .filter(item => item.isRead)
       .map(item => item.id)
+
     setNotificationState(previous => ({
       ...previous,
-      deletedIds: [...new Set([...previous.deletedIds, ...readItems])]
+      deletedIds: [...new Set([...previous.deletedIds, ...readIds])],
+      readIds: previous.readIds.filter(id => !readIds.includes(id))
     }))
   }
 
@@ -315,6 +221,7 @@ const Notifications = () => {
                 routine.
               </p>
             </div>
+
             <div className='notifications-header-actions'>
               <button
                 className='notifications-preferences-btn'
@@ -323,6 +230,7 @@ const Notifications = () => {
                 <Settings2 size={17} />
                 Preferences
               </button>
+
               <button
                 className='notifications-mark-all-btn'
                 onClick={markAllRead}
@@ -331,6 +239,19 @@ const Notifications = () => {
                 <CheckCheck size={17} />
                 Mark all as read
               </button>
+
+              <button
+                className='notifications-refresh-btn'
+                onClick={() => refreshNotifications()}
+                disabled={refreshing}
+                title='Refresh notifications'
+              >
+                <RefreshCw
+                  size={16}
+                  className={refreshing ? 'is-spinning' : ''}
+                />
+                Refresh
+              </button>
             </div>
           </motion.div>
 
@@ -338,7 +259,7 @@ const Notifications = () => {
             {[
               {
                 label: 'Total Notifications',
-                value: notifications.length,
+                value: visibleNotifications.length,
                 icon: Bell,
                 tone: 'coral'
               },
@@ -356,6 +277,7 @@ const Notifications = () => {
               }
             ].map((stat, index) => {
               const Icon = stat.icon
+
               return (
                 <motion.div
                   className='notifications-summary-card'
@@ -368,6 +290,7 @@ const Notifications = () => {
                   <div className={`notifications-summary-icon ${stat.tone}`}>
                     <Icon size={20} />
                   </div>
+
                   <span>{stat.label}</span>
                   <strong>{String(stat.value).padStart(2, '0')}</strong>
                 </motion.div>
@@ -390,6 +313,7 @@ const Notifications = () => {
                     and Daily Routine.
                   </p>
                 </div>
+
                 <span className='notifications-live-status'>
                   <i /> Active
                 </span>
@@ -407,14 +331,17 @@ const Notifications = () => {
                     onClick={() => setActiveFilter(filter)}
                   >
                     {filter}
+
                     {filter === 'Unread' && unreadCount > 0 && (
                       <span>{unreadCount}</span>
                     )}
                   </button>
                 ))}
               </div>
+
               <div className='notifications-search'>
                 <Search size={17} />
+
                 <input
                   type='search'
                   placeholder='Search notifications...'
@@ -431,99 +358,145 @@ const Notifications = () => {
                     ? 'Recent activity'
                     : `${activeFilter} notifications`}
                 </h2>
+
                 <p>
                   {filteredNotifications.length} notification
                   {filteredNotifications.length === 1 ? '' : 's'} found
                 </p>
               </div>
+
               <button
                 onClick={clearRead}
-                disabled={!notifications.some(item => item.isRead)}
+                disabled={!visibleNotifications.some(item => item.isRead)}
               >
-                <Trash2 size={15} /> Clear read
+                <Trash2 size={15} />
+                Clear read
               </button>
             </div>
 
             <div className='notifications-list'>
-              <AnimatePresence mode='popLayout'>
-                {filteredNotifications.length ? (
-                  filteredNotifications.map((item, index) => {
-                    const Icon = getIcon(item.type)
-                    return (
-                      <motion.article
-                        className={`notification-item ${
-                          item.isRead ? 'is-read' : 'is-unread'
-                        } ${item.type}`}
-                        key={item.id}
-                        layout
-                        initial={{ opacity: 0, y: 14 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, x: 18 }}
-                        transition={{ delay: index * 0.025, duration: 0.25 }}
-                      >
-                        <div className={`notification-item-icon ${item.type}`}>
-                          <Icon size={20} />
-                        </div>
-                        <div className='notification-item-content'>
-                          <div className='notification-item-title-row'>
-                            <h3>{item.title}</h3>
-                            {!item.isRead && (
-                              <span className='notification-unread-dot' />
-                            )}
-                          </div>
-                          <p>{item.message}</p>
-                          <div className='notification-item-meta'>
-                            <span>
-                              <Clock3 size={13} /> {item.detail}
-                            </span>
-                            <span>{item.source}</span>
-                          </div>
-                        </div>
-                        <div className='notification-item-actions'>
-                          {!item.isRead && (
-                            <button
-                              title='Mark as read'
-                              aria-label='Mark as read'
-                              onClick={() => markRead(item.id)}
-                            >
-                              <Check size={17} />
-                            </button>
-                          )}
-                          <button
-                            title='Delete notification'
-                            aria-label='Delete notification'
-                            onClick={() => deleteNotification(item.id)}
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </motion.article>
-                    )
-                  })
-                ) : (
-                  <motion.div
-                    className='notifications-empty'
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
+              {loading ? (
+                <div className='notifications-empty'>
+                  <div>
+                    <RefreshCw size={30} className='is-spinning' />
+                  </div>
+                  <h3>Loading notifications</h3>
+                  <p>Getting your latest tasks and activities...</p>
+                </div>
+              ) : error ? (
+                <div className='notifications-empty'>
+                  <div>
+                    <AlertTriangle size={32} />
+                  </div>
+                  <h3>Couldn't load notifications</h3>
+                  <p>{error}</p>
+
+                  <button
+                    className='notifications-retry-btn'
+                    onClick={() => refreshNotifications()}
                   >
-                    <div>
-                      <Inbox size={34} />
-                    </div>
-                    <h3>No notifications found</h3>
-                    <p>
-                      {searchTerm
-                        ? 'Try another search term.'
-                        : 'You are all caught up. Add tasks or activities to see reminders here.'}
-                    </p>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                    <RefreshCw size={15} />
+                    Try again
+                  </button>
+                </div>
+              ) : (
+                <AnimatePresence mode='popLayout'>
+                  {filteredNotifications.length ? (
+                    filteredNotifications.map((item, index) => {
+                      const Icon = getIcon(item.type)
+
+                      return (
+                        <motion.article
+                          className={`notification-item ${
+                            item.isRead ? 'is-read' : 'is-unread'
+                          } ${item.type}`}
+                          key={item.id}
+                          layout
+                          initial={{ opacity: 0, y: 14 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, x: 18 }}
+                          transition={{
+                            delay: index * 0.025,
+                            duration: 0.25
+                          }}
+                        >
+                          <div
+                            className={`notification-item-icon ${item.type}`}
+                          >
+                            <Icon size={20} />
+                          </div>
+
+                          <div className='notification-item-content'>
+                            <div className='notification-item-title-row'>
+                              <h3>{item.title}</h3>
+
+                              {!item.isRead && (
+                                <span className='notification-unread-dot' />
+                              )}
+                            </div>
+
+                            <p>{item.message}</p>
+
+                            <div className='notification-item-meta'>
+                              <span>
+                                <Clock3 size={13} />
+                                {item.detail}
+                              </span>
+
+                              <span>{item.source}</span>
+                            </div>
+                          </div>
+
+                          <div className='notification-item-actions'>
+                            {!item.isRead && (
+                              <button
+                                title='Mark as read'
+                                aria-label='Mark as read'
+                                onClick={() => markRead(item.id)}
+                              >
+                                <Check size={17} />
+                              </button>
+                            )}
+
+                            <button
+                              title='Delete notification'
+                              aria-label='Delete notification'
+                              onClick={() => deleteNotification(item.id)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </motion.article>
+                      )
+                    })
+                  ) : (
+                    <motion.div
+                      className='notifications-empty'
+                      initial={{ opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                    >
+                      <div>
+                        <Inbox size={34} />
+                      </div>
+
+                      <h3>No notifications found</h3>
+
+                      <p>
+                        {searchTerm
+                          ? 'Try another search term.'
+                          : 'You are all caught up. Add tasks or activities to see reminders here.'}
+                      </p>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              )}
             </div>
           </section>
+
           <p className='notifications-footnote'>
             <AlertTriangle size={14} />
-            Reminders are currently shown inside StudyFlow when this page is
-            opened. Browser push notifications can be added in a later step.
+            Reminders are generated from your saved data when StudyFlow loads
+            notifications. Browser push notifications can be added separately.
           </p>
         </main>
       </div>

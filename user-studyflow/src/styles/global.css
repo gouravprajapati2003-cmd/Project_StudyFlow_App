@@ -3038,19 +3038,245 @@ img {
 
 
 
+/* =========================================
+   DASHBOARD API STATES
+========================================= */
 
+.dashboard-loading-icon {
+  color: var(--primary);
+  animation: dashboardSpin 1s linear infinite;
+}
 
+@keyframes dashboardSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 
+.dashboard-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
 
+.dashboard-refresh-btn:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+  transform: translateY(-2px);
+}
 
+.dashboard-refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 
+.refresh-spinning {
+  animation: dashboardSpin 1s linear infinite;
+}
 
+.dashboard-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 170px;
+  padding: 25px;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border: 1px dashed var(--border-color);
+  border-radius: 14px;
+  text-align: center;
+}
 
+.dashboard-empty-state > svg {
+  margin-bottom: 12px;
+  color: var(--primary);
+}
 
+.dashboard-empty-state h3 {
+  margin: 0 0 7px;
+  color: var(--text-primary);
+  font-size: 16px;
+}
 
+.dashboard-empty-state p {
+  margin: 0;
+  font-size: 13px;
+}
 
+.dashboard-task-empty {
+  grid-column: 1 / -1;
+}
 
+.task-subject-label {
+  margin-top: 12px;
+  padding-top: 10px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-color);
+  font-size: 11px;
+  font-weight: 600;
+}
 
+.dashboard-today-progress {
+  margin-top: 28px;
+}
+
+.dashboard-progress-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 15px;
+  margin-top: 20px;
+}
+
+.dashboard-progress-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+}
+
+.dashboard-progress-summary strong {
+  color: var(--primary);
+  font-size: 25px;
+  font-weight: 800;
+}
+
+.dashboard-progress-summary span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* =========================================
+   DASHBOARD ERROR MODAL
+========================================= */
+
+.dashboard-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 15, 25, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+.dashboard-error-modal {
+  position: relative;
+  width: 100%;
+  max-width: 390px;
+  padding: 30px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+  text-align: center;
+}
+
+.dashboard-modal-close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--text-secondary);
+  background: var(--bg-soft);
+  border: none;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.dashboard-modal-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 17px;
+  color: #E97860;
+  background: rgba(233, 120, 96, 0.12);
+  border-radius: 16px;
+}
+
+.dashboard-error-modal h3 {
+  margin: 0 0 9px;
+  color: var(--text-primary);
+  font-size: 19px;
+}
+
+.dashboard-error-modal p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dashboard-modal-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 22px;
+  padding: 11px 20px;
+  color: #fff;
+  background: #E97860;
+  border: none;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dashboard-modal-retry:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .dashboard-progress-summary {
+    gap: 8px;
+  }
+
+  .dashboard-progress-summary > div {
+    padding: 13px 9px;
+  }
+
+  .dashboard-progress-summary strong {
+    font-size: 21px;
+  }
+
+  .dashboard-progress-summary span {
+    font-size: 10px;
+  }
+
+  .dashboard-refresh-btn {
+    padding: 9px;
+  }
+
+  .dashboard-refresh-btn span {
+    display: none;
+  }
+}
 
 
 

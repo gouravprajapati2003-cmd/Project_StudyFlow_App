@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 
@@ -23,186 +23,14 @@ import {
 
 import { useTheme } from '../../context/ThemeContext'
 import { useAuth } from '../../context/AuthContext'
+
+import {
+  fetchGeneratedNotifications,
+  readNotificationState,
+  saveNotificationState as saveNotificationStateToStorage
+} from '../../utils/notificationUtils'
+
 import '../../styles/NotificationDropdown.css'
-
-const TASKS_KEY = 'studyflow_tasks'
-const SCHEDULE_KEY = 'studyflow_personal_schedule'
-const ROUTINE_KEY = 'studyflow_daily_routine'
-const STATE_KEY = 'studyflow_notification_state'
-
-const readArray = key => {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || '[]')
-    return Array.isArray(value) ? value : []
-  } catch {
-    return []
-  }
-}
-
-const readNotificationState = () => {
-  try {
-    const value = JSON.parse(localStorage.getItem(STATE_KEY) || '{}')
-
-    return {
-      readIds: Array.isArray(value.readIds) ? value.readIds : [],
-      deletedIds: Array.isArray(value.deletedIds) ? value.deletedIds : []
-    }
-  } catch {
-    return { readIds: [], deletedIds: [] }
-  }
-}
-
-const getLocalDate = date => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
-}
-
-const formatNotificationDate = value => {
-  if (!value) return ''
-
-  const date = new Date(`${value}T00:00:00`)
-
-  if (Number.isNaN(date.getTime())) return ''
-
-  return date.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short'
-  })
-}
-
-const formatNotificationTime = value => {
-  if (!value) return ''
-
-  const [hours, minutes] = value.split(':').map(Number)
-  const date = new Date()
-
-  date.setHours(hours || 0, minutes || 0, 0, 0)
-
-  return date.toLocaleTimeString('en-IN', {
-    hour: 'numeric',
-    minute: '2-digit'
-  })
-}
-
-// Same notification generation rules as Notifications.jsx
-const getGeneratedNotifications = () => {
-  const tasks = readArray(TASKS_KEY)
-  const schedule = readArray(SCHEDULE_KEY)
-  const routines = readArray(ROUTINE_KEY)
-
-  const items = []
-  const today = new Date()
-  const todayKey = getLocalDate(today)
-  const weekday = today.getDay()
-
-  tasks.forEach(task => {
-    if (task.status === 'Completed' || !task.dueDate) return
-
-    const daysAway = Math.round(
-      (new Date(`${task.dueDate}T00:00:00`) -
-        new Date(`${todayKey}T00:00:00`)) /
-        86400000
-    )
-
-    if (daysAway > 3) return
-
-    items.push({
-      id: `task-${task.id}`,
-      type: 'task',
-      title:
-        daysAway < 0
-          ? 'Task is overdue'
-          : daysAway === 0
-          ? 'Task due today'
-          : 'Task deadline coming up',
-      message: `${task.title} · ${task.subject || 'Personal task'}`,
-      detail: `Due ${formatNotificationDate(task.dueDate)}${
-        task.priority ? ` · ${task.priority} priority` : ''
-      }`,
-      date: task.dueDate,
-      time: '09:00',
-      source: 'My Tasks'
-    })
-  })
-
-  schedule.forEach(activity => {
-    const date = activity.date || activity.activityDate || activity.startDate
-
-    const repeat = String(activity.repeat || 'Never').toLowerCase()
-
-    const days =
-      activity.days || activity.repeatDays || activity.selectedDays || []
-
-    const happensToday =
-      date === todayKey ||
-      repeat === 'daily' ||
-      (repeat === 'weekly' &&
-        days.some(
-          day =>
-            Number(day) === weekday ||
-            String(day).toLowerCase().slice(0, 3) ===
-              ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][weekday]
-        ))
-
-    if (!happensToday) return
-
-    const startTime =
-      activity.startTime || activity.start || activity.from || ''
-
-    const title =
-      activity.title || activity.activity || activity.name || 'Study session'
-
-    const completed =
-      activity.completed === true ||
-      (Array.isArray(activity.completedDates) &&
-        activity.completedDates.includes(todayKey))
-
-    if (completed) return
-
-    items.push({
-      id: `schedule-${activity.id}`,
-      type: 'schedule',
-      title: 'Scheduled activity',
-      message: title,
-      detail: `${activity.subject ? `${activity.subject} · ` : ''}${
-        formatNotificationTime(startTime) || 'Today'
-      }`,
-      date: todayKey,
-      time: startTime || '23:59',
-      source: 'My Schedule'
-    })
-  })
-
-  routines.forEach(routine => {
-    const days = routine.days || []
-
-    if (days.length && !days.some(day => Number(day) === weekday)) {
-      return
-    }
-
-    if (routine.completedDates?.includes?.(todayKey)) return
-
-    items.push({
-      id: `routine-${routine.id}`,
-      type: 'routine',
-      title: 'Daily routine reminder',
-      message: routine.title || 'Routine activity',
-      detail: `${routine.category || 'Personal'} · ${formatNotificationTime(
-        routine.startTime
-      )}`,
-      date: todayKey,
-      time: routine.startTime || '23:59',
-      source: 'Daily Routine'
-    })
-  })
-
-  return items.sort((a, b) =>
-    `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)
-  )
-}
 
 const DashboardNavbar = ({ openSidebar }) => {
   const navigate = useNavigate()
@@ -212,8 +40,9 @@ const DashboardNavbar = ({ openSidebar }) => {
 
   const [openDropdown, setOpenDropdown] = useState(null)
   const [notifications, setNotifications] = useState([])
-  const [notificationState, setNotificationState] = useState(
-    readNotificationState
+
+  const [notificationState, setNotificationState] = useState(() =>
+    readNotificationState()
   )
 
   const themeRef = useRef(null)
@@ -245,40 +74,82 @@ const DashboardNavbar = ({ openSidebar }) => {
     .sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`))
     .slice(0, 4)
 
-  // Refresh notifications from localStorage
-  const refreshNotifications = () => {
-    const state = readNotificationState()
+  // =========================================
+  // FETCH NOTIFICATIONS FROM BACKEND APIs
+  // =========================================
 
-    const generated = getGeneratedNotifications()
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const state = readNotificationState()
 
-    const visible = generated
-      .filter(item => !state.deletedIds.includes(item.id))
-      .map(item => ({
-        ...item,
-        isRead: state.readIds.includes(item.id)
-      }))
+      setNotificationState(state)
 
-    setNotificationState(state)
-    setNotifications(visible)
-  }
+      const generated = await fetchGeneratedNotifications()
+
+      const latestState = readNotificationState()
+
+      const visible = generated
+        .filter(item => !latestState.deletedIds.includes(item.id))
+        .map(item => ({
+          ...item,
+          isRead: latestState.readIds.includes(item.id)
+        }))
+
+      setNotificationState(latestState)
+      setNotifications(visible)
+    } catch (error) {
+      console.error('Navbar notifications error:', error)
+    }
+  }, [])
+
+  // =========================================
+  // NOTIFICATION EVENT LISTENERS
+  // =========================================
 
   useEffect(() => {
     refreshNotifications()
 
-    const refresh = () => refreshNotifications()
+    const handleRefresh = () => {
+      refreshNotifications()
+    }
 
-    window.addEventListener('focus', refresh)
-    window.addEventListener('storage', refresh)
-    window.addEventListener('studyflow-notifications-updated', refresh)
+    window.addEventListener('focus', handleRefresh)
+    window.addEventListener('storage', handleRefresh)
+
+    window.addEventListener('studyflow-notifications-updated', handleRefresh)
+
+    window.addEventListener('studyflow:refresh-notifications', handleRefresh)
+
+    window.addEventListener(
+      'studyflow:notification-state-updated',
+      handleRefresh
+    )
 
     return () => {
-      window.removeEventListener('focus', refresh)
-      window.removeEventListener('storage', refresh)
-      window.removeEventListener('studyflow-notifications-updated', refresh)
-    }
-  }, [])
+      window.removeEventListener('focus', handleRefresh)
+      window.removeEventListener('storage', handleRefresh)
 
-  // Close dropdown when clicking outside
+      window.removeEventListener(
+        'studyflow-notifications-updated',
+        handleRefresh
+      )
+
+      window.removeEventListener(
+        'studyflow:refresh-notifications',
+        handleRefresh
+      )
+
+      window.removeEventListener(
+        'studyflow:notification-state-updated',
+        handleRefresh
+      )
+    }
+  }, [refreshNotifications])
+
+  // =========================================
+  // CLOSE DROPDOWN ON OUTSIDE CLICK
+  // =========================================
+
   useEffect(() => {
     const handleOutsideClick = event => {
       if (
@@ -297,6 +168,10 @@ const DashboardNavbar = ({ openSidebar }) => {
     }
   }, [])
 
+  // =========================================
+  // DROPDOWN HANDLER
+  // =========================================
+
   const toggleDropdown = name => {
     if (name === 'notifications') {
       refreshNotifications()
@@ -305,45 +180,67 @@ const DashboardNavbar = ({ openSidebar }) => {
     setOpenDropdown(current => (current === name ? null : name))
   }
 
+  // =========================================
+  // THEME HANDLER
+  // =========================================
+
   const handleThemeChange = selectedTheme => {
     changeTheme(selectedTheme)
     setOpenDropdown(null)
   }
 
-  // Save notification state and update the UI
+  // =========================================
+  // SAVE NOTIFICATION STATE
+  // =========================================
+
   const saveNotificationState = nextState => {
-    localStorage.setItem(STATE_KEY, JSON.stringify(nextState))
+    saveNotificationStateToStorage(nextState)
+
     setNotificationState(nextState)
 
-    const generated = getGeneratedNotifications()
+    // Update existing UI immediately
+    setNotifications(previous =>
+      previous
+        .filter(item => !nextState.deletedIds.includes(item.id))
+        .map(item => ({
+          ...item,
+          isRead: nextState.readIds.includes(item.id)
+        }))
+    )
 
-    const visible = generated
-      .filter(item => !nextState.deletedIds.includes(item.id))
-      .map(item => ({
-        ...item,
-        isRead: nextState.readIds.includes(item.id)
-      }))
-
-    setNotifications(visible)
-
+    // Notify other components
     window.dispatchEvent(new Event('studyflow-notifications-updated'))
+
+    window.dispatchEvent(new Event('studyflow:notification-state-updated'))
   }
 
+  // =========================================
+  // MARK SINGLE NOTIFICATION AS READ
+  // =========================================
+
   const markNotificationRead = id => {
+    const currentState = readNotificationState()
+
     const nextState = {
-      ...notificationState,
-      readIds: [...new Set([...notificationState.readIds, id])]
+      ...currentState,
+      readIds: [...new Set([...currentState.readIds, id])]
     }
 
     saveNotificationState(nextState)
   }
 
+  // =========================================
+  // MARK ALL NOTIFICATIONS AS READ
+  // =========================================
+
   const markAllNotificationsRead = () => {
+    const currentState = readNotificationState()
+
     const nextState = {
-      ...notificationState,
+      ...currentState,
       readIds: [
         ...new Set([
-          ...notificationState.readIds,
+          ...currentState.readIds,
           ...notifications.map(item => item.id)
         ])
       ]
@@ -352,29 +249,47 @@ const DashboardNavbar = ({ openSidebar }) => {
     saveNotificationState(nextState)
   }
 
+  // =========================================
+  // NOTIFICATION CLICK
+  // =========================================
+
   const handleNotificationClick = item => {
     if (!item.isRead) {
       markNotificationRead(item.id)
     }
 
     setOpenDropdown(null)
+
     navigate('/dashboard/notifications')
   }
+
+  // =========================================
+  // VIEW ALL NOTIFICATIONS
+  // =========================================
 
   const handleViewAll = () => {
     setOpenDropdown(null)
     navigate('/dashboard/notifications')
   }
 
-  // Logout
+  // =========================================
+  // LOGOUT
+  // =========================================
+
   const handleLogout = () => {
     logout()
+
     sessionStorage.clear()
+
     setOpenDropdown(null)
+
     navigate('/login', { replace: true })
   }
 
-  // Reusable Profile Avatar
+  // =========================================
+  // REUSABLE PROFILE AVATAR
+  // =========================================
+
   const ProfileAvatar = ({ size = 20 }) => {
     return (
       <div className='dashboard-user-avatar'>
@@ -399,15 +314,21 @@ const DashboardNavbar = ({ openSidebar }) => {
     )
   }
 
+  // =========================================
+  // NOTIFICATION ICON
+  // =========================================
+
   const getNotificationIcon = type => {
     if (type === 'task') return ClipboardList
     if (type === 'schedule') return CalendarDays
+
     return Sun
   }
 
   return (
     <header className='dashboard-navbar'>
-      {/* Left Section */}
+      {/* LEFT SECTION */}
+
       <div className='dashboard-navbar-left'>
         <button
           className='dashboard-menu-toggle'
@@ -428,9 +349,11 @@ const DashboardNavbar = ({ openSidebar }) => {
         </div>
       </div>
 
-      {/* Right Section */}
+      {/* RIGHT SECTION */}
+
       <div className='dashboard-navbar-right'>
-        {/* Theme Dropdown */}
+        {/* THEME DROPDOWN */}
+
         <div className='dashboard-dropdown-wrapper' ref={themeRef}>
           <button
             className={`dashboard-icon-btn ${
@@ -461,6 +384,7 @@ const DashboardNavbar = ({ openSidebar }) => {
                     onClick={() => handleThemeChange(item.value)}
                   >
                     <Icon size={17} />
+
                     <span>{item.label}</span>
 
                     {theme === item.value && (
@@ -473,7 +397,8 @@ const DashboardNavbar = ({ openSidebar }) => {
           )}
         </div>
 
-        {/* Notifications Dropdown */}
+        {/* NOTIFICATIONS DROPDOWN */}
+
         <div
           className='dashboard-dropdown-wrapper notification-dropdown-wrapper'
           ref={notificationRef}
@@ -502,14 +427,29 @@ const DashboardNavbar = ({ openSidebar }) => {
             {openDropdown === 'notifications' && (
               <motion.div
                 className='dashboard-notification-dropdown'
-                initial={{ opacity: 0, y: 12, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                initial={{
+                  opacity: 0,
+                  y: 12,
+                  scale: 0.97
+                }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  scale: 1
+                }}
+                exit={{
+                  opacity: 0,
+                  y: 8,
+                  scale: 0.97
+                }}
                 transition={{ duration: 0.18 }}
               >
+                {/* DROPDOWN HEADER */}
+
                 <div className='notification-dropdown-header'>
                   <div>
                     <h3>Notifications</h3>
+
                     <p>
                       {unreadCount
                         ? `${unreadCount} unread notification${
@@ -524,6 +464,8 @@ const DashboardNavbar = ({ openSidebar }) => {
                   </div>
                 </div>
 
+                {/* MARK ALL AS READ */}
+
                 {unreadCount > 0 && (
                   <button
                     className='notification-mark-all'
@@ -533,6 +475,8 @@ const DashboardNavbar = ({ openSidebar }) => {
                     Mark all as read
                   </button>
                 )}
+
+                {/* NOTIFICATION LIST */}
 
                 <div className='notification-dropdown-list'>
                   {recentNotifications.length > 0 ? (
@@ -556,6 +500,7 @@ const DashboardNavbar = ({ openSidebar }) => {
                           <span className='notification-dropdown-item-content'>
                             <span className='notification-dropdown-item-title'>
                               {item.title}
+
                               {!item.isRead && (
                                 <i className='notification-dropdown-unread-dot' />
                               )}
@@ -578,7 +523,9 @@ const DashboardNavbar = ({ openSidebar }) => {
                       <span>
                         <Bell size={25} />
                       </span>
+
                       <strong>No notifications yet</strong>
+
                       <p>
                         Your task deadlines and planned activities will appear
                         here.
@@ -586,6 +533,8 @@ const DashboardNavbar = ({ openSidebar }) => {
                     </div>
                   )}
                 </div>
+
+                {/* VIEW ALL */}
 
                 <button
                   className='notification-view-all'
@@ -599,7 +548,8 @@ const DashboardNavbar = ({ openSidebar }) => {
           </AnimatePresence>
         </div>
 
-        {/* Profile Dropdown */}
+        {/* PROFILE DROPDOWN */}
+
         <div className='dashboard-dropdown-wrapper' ref={profileRef}>
           <button
             className={`dashboard-profile-trigger ${

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 
 import {
@@ -18,64 +18,8 @@ import {
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
+import API from '../../services/api'
 import '../../styles/Subjects.css'
-
-const initialSubjects = [
-  {
-    id: 1,
-    name: 'Data Structures & Algorithms',
-    code: 'CS301',
-    teacher: 'Prof. Sharma',
-    totalChapters: 12,
-    completedChapters: 8,
-    color: '#E97860'
-  },
-  {
-    id: 2,
-    name: 'Database Management',
-    code: 'CS302',
-    teacher: 'Prof. Verma',
-    totalChapters: 10,
-    completedChapters: 6,
-    color: '#168F83'
-  },
-  {
-    id: 3,
-    name: 'JavaScript Programming',
-    code: 'CS303',
-    teacher: 'Prof. Mehta',
-    totalChapters: 15,
-    completedChapters: 12,
-    color: '#D9A12E'
-  },
-  {
-    id: 4,
-    name: 'Computer Networks',
-    code: 'CS304',
-    teacher: 'Prof. Singh',
-    totalChapters: 10,
-    completedChapters: 4,
-    color: '#8270D8'
-  },
-  {
-    id: 5,
-    name: 'Operating Systems',
-    code: 'CS305',
-    teacher: 'Prof. Gupta',
-    totalChapters: 8,
-    completedChapters: 5,
-    color: '#3994CF'
-  },
-  {
-    id: 6,
-    name: 'Software Engineering',
-    code: 'CS306',
-    teacher: 'Prof. Kumar',
-    totalChapters: 12,
-    completedChapters: 9,
-    color: '#D66B9C'
-  }
-]
 
 const colorOptions = [
   '#E97860',
@@ -128,7 +72,10 @@ const modalVariants = {
 
 const Subjects = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [subjects, setSubjects] = useState(initialSubjects)
+  const [subjects, setSubjects] = useState([])
+  const [subjectsLoading, setSubjectsLoading] = useState(true)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [showFormModal, setShowFormModal] = useState(false)
   const [editingId, setEditingId] = useState(null)
@@ -141,6 +88,47 @@ const Subjects = () => {
     title: '',
     message: ''
   })
+
+  // Load the logged-in user's subjects from MongoDB.
+  useEffect(() => {
+    let isMounted = true
+
+    const fetchSubjects = async () => {
+      try {
+        setSubjectsLoading(true)
+        const response = await API.get('/subjects')
+        const fetchedSubjects = response.data?.subjects || []
+
+        if (isMounted) {
+          setSubjects(
+            fetchedSubjects.map(subject => ({
+              ...subject,
+              id: subject._id
+            }))
+          )
+        }
+      } catch (error) {
+        if (isMounted) {
+          setMessageModal({
+            open: true,
+            type: 'error',
+            title: 'Unable to Load Subjects',
+            message:
+              error.response?.data?.message ||
+              'Could not load your subjects. Please check your connection and try again.'
+          })
+        }
+      } finally {
+        if (isMounted) setSubjectsLoading(false)
+      }
+    }
+
+    fetchSubjects()
+
+    return () => {
+      isMounted = false
+    }
+  }, [])
 
   const filteredSubjects = useMemo(() => {
     const search = searchTerm.trim().toLowerCase()
@@ -204,8 +192,10 @@ const Subjects = () => {
     setMessageModal(prev => ({ ...prev, open: false }))
   }
 
-  const handleSubjectSubmit = e => {
+  const handleSubjectSubmit = async e => {
     e.preventDefault()
+
+    if (isSubmitting) return
 
     const name = subjectForm.name.trim()
     const code = subjectForm.code.trim().toUpperCase()
@@ -256,7 +246,6 @@ const Subjects = () => {
     }
 
     const subjectData = {
-      id: editingId || Date.now(),
       name,
       code,
       teacher: teacher || 'Not Assigned',
@@ -265,38 +254,90 @@ const Subjects = () => {
       color: subjectForm.color
     }
 
-    if (editingId) {
-      setSubjects(prev =>
-        prev.map(subject => (subject.id === editingId ? subjectData : subject))
-      )
-      closeFormModal()
+    try {
+      setIsSubmitting(true)
+
+      if (editingId) {
+        const response = await API.put(`/subjects/${editingId}`, subjectData)
+        const savedSubject = response.data?.subject
+
+        if (!savedSubject) {
+          throw new Error('The server did not return the updated subject.')
+        }
+
+        setSubjects(prev =>
+          prev.map(subject =>
+            subject.id === editingId
+              ? { ...savedSubject, id: savedSubject._id }
+              : subject
+          )
+        )
+
+        closeFormModal()
+        showMessage(
+          'success',
+          'Subject Updated',
+          `${name} has been updated successfully.`
+        )
+      } else {
+        const response = await API.post('/subjects', subjectData)
+        const savedSubject = response.data?.subject
+
+        if (!savedSubject) {
+          throw new Error('The server did not return the created subject.')
+        }
+
+        setSubjects(prev => [
+          ...prev,
+          { ...savedSubject, id: savedSubject._id }
+        ])
+        closeFormModal()
+        showMessage(
+          'success',
+          'Subject Added',
+          `${name} has been added successfully.`
+        )
+      }
+    } catch (error) {
       showMessage(
-        'success',
-        'Subject Updated',
-        `${name} has been updated successfully.`
+        'error',
+        editingId ? 'Update Failed' : 'Unable to Add Subject',
+        error.response?.data?.message ||
+          error.message ||
+          'Something went wrong. Please try again.'
       )
-    } else {
-      setSubjects(prev => [...prev, subjectData])
-      closeFormModal()
-      showMessage(
-        'success',
-        'Subject Added',
-        `${name} has been added successfully.`
-      )
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
-  const handleDeleteSubject = () => {
-    if (!deleteTarget) return
+  const handleDeleteSubject = async () => {
+    if (!deleteTarget || isDeleting) return
 
     const deletedName = deleteTarget.name
-    setSubjects(prev => prev.filter(subject => subject.id !== deleteTarget.id))
-    setDeleteTarget(null)
-    showMessage(
-      'success',
-      'Subject Deleted',
-      `${deletedName} has been deleted successfully.`
-    )
+
+    try {
+      setIsDeleting(true)
+      await API.delete(`/subjects/${deleteTarget.id}`)
+      setSubjects(prev =>
+        prev.filter(subject => subject.id !== deleteTarget.id)
+      )
+      setDeleteTarget(null)
+      showMessage(
+        'success',
+        'Subject Deleted',
+        `${deletedName} has been deleted successfully.`
+      )
+    } catch (error) {
+      showMessage(
+        'error',
+        'Delete Failed',
+        error.response?.data?.message ||
+          'Unable to delete this subject. Please try again.'
+      )
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   return (
@@ -414,134 +455,149 @@ const Subjects = () => {
 
           {/* SUBJECT CARDS */}
           <div className='subjects-grid'>
-            <AnimatePresence mode='popLayout'>
-              {filteredSubjects.length > 0 ? (
-                filteredSubjects.map((subject, index) => {
-                  const progress = Math.round(
-                    (subject.completedChapters / subject.totalChapters) * 100
-                  )
+            {subjectsLoading ? (
+              <motion.div
+                className='subjects-empty'
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+              >
+                <BookOpen size={34} />
+                <h3>Loading Subjects...</h3>
+                <p>Please wait while we fetch your subjects.</p>
+              </motion.div>
+            ) : (
+              <AnimatePresence mode='popLayout'>
+                {filteredSubjects.length > 0 ? (
+                  filteredSubjects.map((subject, index) => {
+                    const progress = Math.round(
+                      (subject.completedChapters / subject.totalChapters) * 100
+                    )
 
-                  return (
-                    <motion.div
-                      className='subject-card'
-                      key={subject.id}
-                      layout
-                      variants={cardVariants}
-                      initial='hidden'
-                      animate='visible'
-                      exit='exit'
-                      transition={{
-                        delay: index * 0.07,
-                        layout: { duration: 0.35 }
-                      }}
-                      style={{
-                        transformPerspective: 1000,
-                        transformStyle: 'preserve-3d'
-                      }}
-                    >
-                      <div className='subject-card-top'>
-                        <motion.div
-                          className='subject-icon'
-                          style={{
-                            backgroundColor: `${subject.color}18`,
-                            color: subject.color
-                          }}
-                          whileHover={{ rotateY: 180, scale: 1.12 }}
-                          transition={{ duration: 0.45 }}
-                        >
-                          <BookOpen size={23} />
-                        </motion.div>
+                    return (
+                      <motion.div
+                        className='subject-card'
+                        key={subject.id}
+                        layout
+                        variants={cardVariants}
+                        initial='hidden'
+                        animate='visible'
+                        exit='exit'
+                        transition={{
+                          delay: index * 0.07,
+                          layout: { duration: 0.35 }
+                        }}
+                        style={{
+                          transformPerspective: 1000,
+                          transformStyle: 'preserve-3d'
+                        }}
+                      >
+                        <div className='subject-card-top'>
+                          <motion.div
+                            className='subject-icon'
+                            style={{
+                              backgroundColor: `${subject.color}18`,
+                              color: subject.color
+                            }}
+                            whileHover={{ rotateY: 180, scale: 1.12 }}
+                            transition={{ duration: 0.45 }}
+                          >
+                            <BookOpen size={23} />
+                          </motion.div>
 
-                        <span className='subject-code'>{subject.code}</span>
-                      </div>
+                          <span className='subject-code'>{subject.code}</span>
+                        </div>
 
-                      <h3>{subject.name}</h3>
+                        <h3>{subject.name}</h3>
 
-                      <div className='subject-teacher'>
-                        <Users size={14} />
-                        <span>{subject.teacher}</span>
-                      </div>
+                        <div className='subject-teacher'>
+                          <Users size={14} />
+                          <span>{subject.teacher}</span>
+                        </div>
 
-                      <div className='subject-progress-info'>
-                        <span>Chapter Progress</span>
-                        <strong>{progress}%</strong>
-                      </div>
+                        <div className='subject-progress-info'>
+                          <span>Chapter Progress</span>
+                          <strong>{progress}%</strong>
+                        </div>
 
-                      <div className='subject-progress-track'>
-                        <motion.div
-                          className='subject-progress-fill'
-                          initial={{ width: 0 }}
-                          animate={{ width: `${progress}%` }}
-                          transition={{
-                            duration: 1.1,
-                            delay: 0.25 + index * 0.08,
-                            ease: 'easeOut'
-                          }}
-                          style={{ backgroundColor: subject.color }}
-                        />
-                      </div>
+                        <div className='subject-progress-track'>
+                          <motion.div
+                            className='subject-progress-fill'
+                            initial={{ width: 0 }}
+                            animate={{ width: `${progress}%` }}
+                            transition={{
+                              duration: 1.1,
+                              delay: 0.25 + index * 0.08,
+                              ease: 'easeOut'
+                            }}
+                            style={{ backgroundColor: subject.color }}
+                          />
+                        </div>
 
-                      <div className='subject-card-footer'>
-                        <span>
-                          {subject.completedChapters} of {subject.totalChapters}{' '}
-                          Chapters
-                        </span>
-                        <span style={{ color: subject.color }}>
-                          {subject.totalChapters - subject.completedChapters}{' '}
-                          left
-                        </span>
-                      </div>
+                        <div className='subject-card-footer'>
+                          <span>
+                            {subject.completedChapters} of{' '}
+                            {subject.totalChapters} Chapters
+                          </span>
+                          <span style={{ color: subject.color }}>
+                            {subject.totalChapters - subject.completedChapters}{' '}
+                            left
+                          </span>
+                        </div>
 
-                      <div className='subject-card-actions'>
-                        <motion.button
-                          type='button'
-                          className='subject-edit-btn'
-                          onClick={() => openEditModal(subject)}
-                          whileHover={{ y: -3, scale: 1.04 }}
-                          whileTap={{ scale: 0.94 }}
-                        >
-                          <Pencil size={15} />
-                          Edit
-                        </motion.button>
+                        <div className='subject-card-actions'>
+                          <motion.button
+                            type='button'
+                            className='subject-edit-btn'
+                            onClick={() => openEditModal(subject)}
+                            whileHover={{ y: -3, scale: 1.04 }}
+                            whileTap={{ scale: 0.94 }}
+                          >
+                            <Pencil size={15} />
+                            Edit
+                          </motion.button>
 
-                        <motion.button
-                          type='button'
-                          className='subject-delete-btn'
-                          onClick={() => setDeleteTarget(subject)}
-                          whileHover={{ y: -3, scale: 1.04 }}
-                          whileTap={{ scale: 0.94 }}
-                        >
-                          <Trash2 size={15} />
-                          Delete
-                        </motion.button>
-                      </div>
-                    </motion.div>
-                  )
-                })
-              ) : (
-                <motion.div
-                  className='subjects-empty'
-                  initial={{ opacity: 0, scale: 0.9, y: 20 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                >
-                  <BookOpen size={38} />
-                  <h3>No Subjects Found</h3>
-                  <p>
-                    {searchTerm
-                      ? 'Try searching with another subject name or code.'
-                      : 'Start by adding your first subject.'}
-                  </p>
+                          <motion.button
+                            type='button'
+                            className='subject-delete-btn'
+                            onClick={() => setDeleteTarget(subject)}
+                            whileHover={{ y: -3, scale: 1.04 }}
+                            whileTap={{ scale: 0.94 }}
+                          >
+                            <Trash2 size={15} />
+                            Delete
+                          </motion.button>
+                        </div>
+                      </motion.div>
+                    )
+                  })
+                ) : (
+                  <motion.div
+                    className='subjects-empty'
+                    initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                  >
+                    <BookOpen size={38} />
+                    <h3>No Subjects Found</h3>
+                    <p>
+                      {searchTerm
+                        ? 'Try searching with another subject name or code.'
+                        : 'Start by adding your first subject.'}
+                    </p>
 
-                  {!searchTerm && (
-                    <button className='subjects-add-btn' onClick={openAddModal}>
-                      <Plus size={17} />
-                      Add Subject
-                    </button>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+                    {!searchTerm && (
+                      <button
+                        className='subjects-add-btn'
+                        onClick={openAddModal}
+                      >
+                        <Plus size={17} />
+                        Add Subject
+                      </button>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            )}
           </div>
         </main>
       </div>
@@ -700,10 +756,15 @@ const Subjects = () => {
                   <motion.button
                     type='submit'
                     className='subjects-submit-btn'
+                    disabled={isSubmitting}
                     whileHover={{ y: -3, scale: 1.03 }}
                     whileTap={{ scale: 0.95 }}
                   >
-                    {editingId ? 'Save Changes' : 'Add Subject'}
+                    {isSubmitting
+                      ? 'Saving...'
+                      : editingId
+                      ? 'Save Changes'
+                      : 'Add Subject'}
                   </motion.button>
                 </div>
               </form>
@@ -758,9 +819,10 @@ const Subjects = () => {
                 <button
                   className='subjects-danger-btn'
                   onClick={handleDeleteSubject}
+                  disabled={isDeleting}
                 >
                   <Trash2 size={16} />
-                  Delete Subject
+                  {isDeleting ? 'Deleting...' : 'Delete Subject'}
                 </button>
               </div>
             </motion.div>

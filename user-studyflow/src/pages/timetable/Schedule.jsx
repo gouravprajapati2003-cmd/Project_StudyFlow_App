@@ -23,9 +23,9 @@ import {
   Search,
   AlertCircle,
   Repeat,
-  // Sun,
-  // LayoutGrid,
-  // ListTodo,
+  //Sun,
+  //LayoutGrid,
+ // ListTodo,
   BarChart3,
   Maximize2,
   Minimize2,
@@ -37,16 +37,17 @@ import {
   // Filter,
   Sunrise,
   Sunset,
-  // BedDouble,
+ // BedDouble,
   Coffee as CoffeeIcon
 } from 'lucide-react'
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
+import API from '../../services/api'
 import '../../styles/Schedule.css'
 
 const STORAGE_KEY = 'studyflow_personal_schedule'
 const GOAL_KEY = 'studyflow_schedule_daily_goal'
-//const TODAY = () => getLocalDate()
+const TODAY = () => getLocalDate()
 
 function getLocalDate (date = new Date()) {
   const y = date.getFullYear()
@@ -209,14 +210,10 @@ const Schedule = () => {
   const [studentName] = useState(localStorage.getItem('userName') || 'Student')
   const [selectedDate, setSelectedDate] = useState(getLocalDate())
   const [view, setView] = useState('daily')
-  const [activities, setActivities] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
-      return Array.isArray(saved) ? saved : []
-    } catch {
-      return []
-    }
-  })
+  const [activities, setActivities] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
   const [dailyGoal, setDailyGoal] = useState(() => {
     const saved = Number(localStorage.getItem(GOAL_KEY))
     return Number.isFinite(saved) && saved > 0 ? saved : 4
@@ -232,10 +229,71 @@ const Schedule = () => {
   const [searchTerm, setSearchTerm] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('All')
 
-  useEffect(
-    () => localStorage.setItem(STORAGE_KEY, JSON.stringify(activities)),
-    [activities]
-  )
+  const normalizeActivity = item => ({
+    ...item,
+    id: item._id || item.id,
+    completedDates: item.completedDates || []
+  })
+
+  const fetchActivities = async () => {
+    try {
+      setIsLoading(true)
+      let response = await API.get('/schedule')
+      let records = Array.isArray(response.data?.schedules)
+        ? response.data.schedules
+        : []
+
+      // One-time compatibility migration: move existing browser activities to MongoDB
+      // only when the account has no saved schedule records yet.
+      if (records.length === 0) {
+        let legacy = []
+        try {
+          const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+          if (Array.isArray(saved)) legacy = saved
+        } catch {
+          legacy = []
+        }
+
+        for (const item of legacy) {
+          const { id, _id, instanceId, occurrenceDate, ...payload } = item
+          try {
+            await API.post('/schedule', payload)
+          } catch (migrationError) {
+            // Keep loading the valid records even if an old local item is invalid/conflicting.
+          }
+        }
+
+        if (legacy.length) {
+          response = await API.get('/schedule')
+          records = Array.isArray(response.data?.schedules)
+            ? response.data.schedules
+            : []
+        }
+      }
+
+      const normalized = records.map(normalizeActivity)
+      setActivities(normalized)
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized))
+    } catch (error) {
+      setMessage({
+        type: 'error',
+        title: 'Unable to load schedule',
+        text:
+          error.response?.data?.message ||
+          'Please check your connection and try again.'
+      })
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    fetchActivities()
+  }, [])
+  useEffect(() => {
+    if (!isLoading)
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(activities))
+  }, [activities, isLoading])
   useEffect(
     () => localStorage.setItem(GOAL_KEY, String(dailyGoal)),
     [dailyGoal]
@@ -340,8 +398,9 @@ const Schedule = () => {
         candidate.startTime < item.endTime && candidate.endTime > item.startTime
     )
 
-  const handleSubmit = event => {
+  const handleSubmit = async event => {
     event.preventDefault()
+    if (isSaving) return
     if (!form.title.trim()) {
       setMessage({
         type: 'error',
@@ -370,78 +429,103 @@ const Schedule = () => {
       })
       return
     }
-    if (editingId) {
-      setActivities(previous =>
-        previous.map(item =>
-          item.id === editingId
-            ? {
-                ...item,
-                ...form,
-                title: form.title.trim(),
-                completedDates: item.completedDates || []
-              }
-            : item
+    const payload = {
+      ...form,
+      title: form.title.trim(),
+      subject: form.subject.trim(),
+      description: form.description.trim()
+    }
+    try {
+      setIsSaving(true)
+      if (editingId) {
+        const response = await API.put(`/schedule/${editingId}`, payload)
+        const saved = normalizeActivity(response.data.schedule)
+        setActivities(previous =>
+          previous.map(item => (item.id === editingId ? saved : item))
         )
-      )
+        setMessage({
+          type: 'success',
+          title: 'Activity updated',
+          text: 'Your activity and its recurring series have been updated.'
+        })
+      } else {
+        const response = await API.post('/schedule', payload)
+        const saved = normalizeActivity(response.data.schedule)
+        setActivities(previous => [...previous, saved])
+        setMessage({
+          type: 'success',
+          title: 'Activity added',
+          text:
+            form.repeat === 'Never'
+              ? 'Your activity has been added to the planner.'
+              : `Your activity will repeat ${form.repeat.toLowerCase()}.`
+        })
+      }
+      closeModal()
+    } catch (error) {
       setMessage({
-        type: 'success',
-        title: 'Activity updated',
-        text: 'Your activity and its recurring series have been updated.'
+        type: error.response?.status === 409 ? 'warning' : 'error',
+        title:
+          error.response?.status === 409
+            ? 'Schedule conflict'
+            : 'Unable to save activity',
+        text: error.response?.data?.message || 'Please try again.'
       })
-    } else {
-      setActivities(previous => [
-        ...previous,
-        {
-          ...form,
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          title: form.title.trim(),
-          completed: false,
-          completedDates: []
-        }
-      ])
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const toggleComplete = async activity => {
+    const dates = activity.completedDates || []
+    const payload =
+      activity.repeat === 'Never'
+        ? { completed: !activity.completed }
+        : {
+            completedDates: dates.includes(activity.occurrenceDate)
+              ? dates.filter(date => date !== activity.occurrenceDate)
+              : [...dates, activity.occurrenceDate]
+          }
+    try {
+      const response = await API.put(`/schedule/${activity.id}`, payload)
+      const saved = normalizeActivity(response.data.schedule)
+      setActivities(previous =>
+        previous.map(item => (item.id === activity.id ? saved : item))
+      )
+    } catch (error) {
       setMessage({
-        type: 'success',
-        title: 'Activity added',
-        text:
-          form.repeat === 'Never'
-            ? 'Your activity has been added to the planner.'
-            : `Your activity will repeat ${form.repeat.toLowerCase()}.`
+        type: 'error',
+        title: 'Unable to update activity',
+        text: error.response?.data?.message || 'Please try again.'
       })
     }
-    closeModal()
   }
 
-  const toggleComplete = activity =>
-    setActivities(previous =>
-      previous.map(item => {
-        if (item.id !== activity.id) return item
-        if (item.repeat === 'Never')
-          return { ...item, completed: !item.completed }
-        const dates = item.completedDates || []
-        return {
-          ...item,
-          completedDates: dates.includes(activity.occurrenceDate)
-            ? dates.filter(date => date !== activity.occurrenceDate)
-            : [...dates, activity.occurrenceDate]
-        }
+  const confirmDelete = async () => {
+    if (!deleteId || isDeleting) return
+    try {
+      setIsDeleting(true)
+      await API.delete(`/schedule/${deleteId}`)
+      setActivities(previous => previous.filter(item => item.id !== deleteId))
+      setDeleteId(null)
+      setMessage({
+        type: 'success',
+        title: 'Activity deleted',
+        text: 'The activity and all its recurring occurrences have been removed.'
       })
-    )
-
-  const confirmDelete = () => {
-    setActivities(previous => previous.filter(item => item.id !== deleteId))
-    setDeleteId(null)
-    setMessage({
-      type: 'success',
-      title: 'Activity deleted',
-      text: 'The activity and all its recurring occurrences have been removed.'
-    })
+    } catch (error) {
+      setMessage({
+        type: 'error',
+        title: 'Unable to delete activity',
+        text: error.response?.data?.message || 'Please try again.'
+      })
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
-  const addRoutineTemplate = template => {
+  const addRoutineTemplate = async template => {
     const additions = template.activities.map((row, index) => ({
-      id: `routine-${Date.now()}-${index}-${Math.random()
-        .toString(36)
-        .slice(2, 5)}`,
       title: row[0],
       category: row[1],
       startTime: row[2],
@@ -468,15 +552,32 @@ const Schedule = () => {
       }
       combined.push(addition)
     }
-    setActivities(previous => [...previous, ...additions])
-    setRoutineModalOpen(false)
-    setMessage({
-      type: 'success',
-      title: 'Routine added successfully',
-      text: `${template.title} with ${
-        additions.length
-      } activities has been added to ${formatDate(selectedDate)}.`
-    })
+    try {
+      const created = []
+      for (const addition of additions) {
+        const response = await API.post('/schedule', addition)
+        created.push(normalizeActivity(response.data.schedule))
+      }
+      setActivities(previous => [...previous, ...created])
+      setRoutineModalOpen(false)
+      setMessage({
+        type: 'success',
+        title: 'Routine added successfully',
+        text: `${template.title} with ${
+          created.length
+        } activities has been added to ${formatDate(selectedDate)}.`
+      })
+    } catch (error) {
+      await fetchActivities()
+      setRoutineModalOpen(false)
+      setMessage({
+        type: 'error',
+        title: 'Unable to add complete routine',
+        text:
+          error.response?.data?.message ||
+          'Some activities may not have been saved. Your schedule has been refreshed.'
+      })
+    }
   }
 
   const getDayActivities = date => getActivitiesForDate(activities, date)
@@ -989,7 +1090,15 @@ const Schedule = () => {
                       </select>
                     </div>
                   </div>
-                  {selectedActivities.length ? (
+                  {isLoading ? (
+                    <div className='schedule-empty-state'>
+                      <div className='empty-state-icon'>
+                        <Clock3 size={30} />
+                      </div>
+                      <h3>Loading your schedule...</h3>
+                      <p>Fetching activities from your StudyFlow account.</p>
+                    </div>
+                  ) : selectedActivities.length ? (
                     <div className='schedule-timeline'>
                       <AnimatePresence>
                         {selectedActivities.map(renderActivity)}
@@ -1400,8 +1509,16 @@ const Schedule = () => {
                   >
                     Cancel
                   </button>
-                  <button type='submit' className='form-submit-btn'>
-                    {editingId ? 'Save Changes' : 'Add Activity'}
+                  <button
+                    type='submit'
+                    className='form-submit-btn'
+                    disabled={isSaving}
+                  >
+                    {isSaving
+                      ? 'Saving...'
+                      : editingId
+                      ? 'Save Changes'
+                      : 'Add Activity'}
                   </button>
                 </div>
               </form>
@@ -1587,9 +1704,8 @@ const Schedule = () => {
                 })}
               </div>
               <p className='analytics-note'>
-                Analytics are calculated from activities stored in this browser.
-                Your data stays in local storage until connected to the
-                StudyFlow backend.
+                Analytics are calculated from your activities saved in your
+                StudyFlow account.
               </p>
             </motion.div>
           </motion.div>
@@ -1630,8 +1746,9 @@ const Schedule = () => {
                   type='button'
                   onClick={confirmDelete}
                   className='delete-confirm-btn'
+                  disabled={isDeleting}
                 >
-                  Yes, Delete
+                  {isDeleting ? 'Deleting...' : 'Yes, Delete'}
                 </button>
               </div>
             </motion.div>

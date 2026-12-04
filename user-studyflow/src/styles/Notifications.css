@@ -586,3 +586,51 @@
     border-color 0.25s ease,
     box-shadow 0.25s ease;
 }
+
+
+.notifications-header-actions .notifications-refresh-btn,
+.notifications-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--border, #EDDFD8);
+  border-radius: 11px;
+  padding: 10px 14px;
+  background: var(--card, #fff);
+  color: var(--text, #34313E);
+  font-size: 13px;
+  font-weight: 700;
+  transition: .2s ease;
+}
+
+.notifications-header-actions .notifications-refresh-btn:hover,
+.notifications-retry-btn:hover {
+  transform: translateY(-2px);
+  border-color: var(--teal, #168F83);
+}
+
+.notifications-header-actions .notifications-refresh-btn:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.notifications-retry-btn {
+  margin-top: 15px;
+}
+
+.is-spinning {
+  animation: notification-spin 1s linear infinite;
+}
+
+@keyframes notification-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 640px) {
+  .notifications-header-actions .notifications-refresh-btn {
+    flex: 1;
+  }
+}

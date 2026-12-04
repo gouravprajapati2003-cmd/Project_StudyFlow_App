@@ -29,6 +29,7 @@ import {
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import { useTheme } from '../../context/ThemeContext'
+import API from '../../services/api'
 import '../../styles/DailyRoutine.css'
 
 const STORAGE_KEY = 'studyflow_daily_routine'
@@ -215,19 +216,25 @@ const timeToMinutes = time => {
 
 const formatTime = time => {
   if (!time) return ''
+
   const [hours, minutes] = time.split(':').map(Number)
   const suffix = hours >= 12 ? 'PM' : 'AM'
   const formattedHours = hours % 12 || 12
+
   return `${formattedHours}:${String(minutes).padStart(2, '0')} ${suffix}`
 }
 
 const getDuration = (start, end) => {
   const difference = timeToMinutes(end) - timeToMinutes(start)
+
   if (difference <= 0) return 'Invalid duration'
+
   const hours = Math.floor(difference / 60)
   const minutes = difference % 60
+
   if (hours && minutes) return `${hours}h ${minutes}m`
   if (hours) return `${hours}h`
+
   return `${minutes}m`
 }
 
@@ -240,40 +247,155 @@ const createEmptyForm = () => ({
   description: ''
 })
 
+const normalizeRoutine = routine => ({
+  ...routine,
+  id: routine._id || routine.id,
+  days: Array.isArray(routine.days) ? routine.days : [],
+  completedDates: Array.isArray(routine.completedDates)
+    ? routine.completedDates
+    : []
+})
+
 const readRoutines = () => {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
+
     if (!saved) return DEFAULT_ROUTINES
+
     const parsed = JSON.parse(saved)
+
     return Array.isArray(parsed) ? parsed : DEFAULT_ROUTINES
   } catch {
     return DEFAULT_ROUTINES
   }
 }
 
+// Convert stored day numbers into readable day labels.
+// DAYS order is Monday to Sunday, so labels remain consistent.
+const getRoutineDayLabels = days => {
+  const selectedDays = Array.isArray(days) ? days : []
+
+  return DAYS.filter(day => selectedDays.includes(day.value)).map(
+    day => day.short
+  )
+}
+
 function DailyRoutine () {
   const { activeTheme } = useTheme()
+
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [routines, setRoutines] = useState(readRoutines)
   const [selectedDay, setSelectedDay] = useState(getDayNumber(new Date()))
   const [selectedDate, setSelectedDate] = useState(todayKey())
+
   const [showRoutineModal, setShowRoutineModal] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [showTemplateModal, setShowTemplateModal] = useState(false)
+
   const [editingRoutine, setEditingRoutine] = useState(null)
   const [deletingRoutine, setDeletingRoutine] = useState(null)
+
   const [form, setForm] = useState(createEmptyForm)
   const [message, setMessage] = useState(null)
+
   const [search, setSearch] = useState('')
   const [filterCategory, setFilterCategory] = useState('All')
   const [activeTemplate, setActiveTemplate] = useState(null)
+  const [isLoading, setIsLoading] = useState(true)
+
+  // MongoDB is the source of truth.
+  // Existing localStorage routines are migrated once when database is empty.
+  useEffect(() => {
+    let mounted = true
+
+    const loadRoutines = async () => {
+      try {
+        const response = await API.get('/daily-routines')
+
+        let serverRoutines = (response.data.routines || []).map(
+          normalizeRoutine
+        )
+
+        if (!serverRoutines.length) {
+          let legacy = []
+
+          try {
+            const saved = localStorage.getItem(STORAGE_KEY)
+            const parsed = saved ? JSON.parse(saved) : []
+
+            if (Array.isArray(parsed)) legacy = parsed
+          } catch {
+            legacy = []
+          }
+
+          const migrationSource = legacy.length ? legacy : DEFAULT_ROUTINES
+
+          const migrated = []
+
+          for (const item of migrationSource) {
+            const payload = {
+              title: item.title,
+              category: item.category,
+              startTime: item.startTime,
+              endTime: item.endTime,
+              days: item.days,
+              description: item.description || '',
+              completedDates: item.completedDates || []
+            }
+
+            try {
+              const created = await API.post('/daily-routines', payload)
+
+              if (created.data.routine) {
+                migrated.push(normalizeRoutine(created.data.routine))
+              }
+            } catch (migrationError) {
+              console.warn(
+                'Routine migration skipped:',
+                item.title,
+                migrationError.response?.data?.message || migrationError.message
+              )
+            }
+          }
+
+          serverRoutines = migrated
+        }
+
+        if (mounted) {
+          setRoutines(serverRoutines)
+        }
+      } catch (error) {
+        console.error('Daily routine fetch failed:', error)
+
+        if (mounted) {
+          showMessage(
+            'error',
+            'Unable to load routines',
+            error.response?.data?.message ||
+              'Please check your connection and try again.'
+          )
+        }
+      } finally {
+        if (mounted) setIsLoading(false)
+      }
+    }
+
+    loadRoutines()
+
+    return () => {
+      mounted = false
+    }
+  }, [])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(routines))
-  }, [routines])
+    if (!isLoading) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(routines))
+    }
+  }, [routines, isLoading])
 
   const selectedDateObject = useMemo(() => {
     const [year, month, day] = selectedDate.split('-').map(Number)
+
     return new Date(year, month - 1, day)
   }, [selectedDate])
 
@@ -284,8 +406,10 @@ function DailyRoutine () {
         const matchesSearch = routine.title
           .toLowerCase()
           .includes(search.toLowerCase())
+
         const matchesCategory =
           filterCategory === 'All' || routine.category === filterCategory
+
         return matchesSearch && matchesCategory
       })
       .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime))
@@ -304,6 +428,7 @@ function DailyRoutine () {
   const totalMinutes = selectedDayRoutines.reduce((total, routine) => {
     const duration =
       timeToMinutes(routine.endTime) - timeToMinutes(routine.startTime)
+
     return total + Math.max(0, duration)
   }, 0)
 
@@ -321,12 +446,16 @@ function DailyRoutine () {
 
   const weekDays = useMemo(() => {
     const mondayOffset = (selectedDateObject.getDay() + 6) % 7
+
     const monday = new Date(selectedDateObject)
+
     monday.setDate(selectedDateObject.getDate() - mondayOffset)
 
     return Array.from({ length: 7 }, (_, index) => {
       const date = new Date(monday)
+
       date.setDate(monday.getDate() + index)
+
       return {
         date,
         key: getDateKey(date),
@@ -337,8 +466,7 @@ function DailyRoutine () {
   }, [selectedDateObject])
 
   const getDayStats = day => {
-    const dayRoutines = routines.filter(routine => routine.days.includes(day))
-    return dayRoutines.length
+    return routines.filter(routine => routine.days.includes(day)).length
   }
 
   const showMessage = (type, title, description) => {
@@ -353,6 +481,7 @@ function DailyRoutine () {
       if (routine.id === excludeId) return false
 
       const sharesDay = routine.days.some(day => newRoutine.days.includes(day))
+
       if (!sharesDay) return false
 
       const existingStart = timeToMinutes(routine.startTime)
@@ -364,15 +493,18 @@ function DailyRoutine () {
 
   const openAddModal = () => {
     setEditingRoutine(null)
+
     setForm({
       ...createEmptyForm(),
       days: [selectedDay]
     })
+
     setShowRoutineModal(true)
   }
 
   const openEditModal = routine => {
     setEditingRoutine(routine)
+
     setForm({
       title: routine.title,
       category: routine.category,
@@ -381,6 +513,7 @@ function DailyRoutine () {
       days: [...routine.days],
       description: routine.description || ''
     })
+
     setShowRoutineModal(true)
   }
 
@@ -391,15 +524,24 @@ function DailyRoutine () {
   }
 
   const toggleFormDay = day => {
-    setForm(previous => ({
-      ...previous,
-      days: previous.days.includes(day)
-        ? previous.days.filter(item => item !== day)
-        : [...previous.days, day]
-    }))
+    setForm(previous => {
+      const isSelected = previous.days.includes(day)
+
+      return {
+        ...previous,
+        days: isSelected
+          ? previous.days.filter(item => item !== day)
+          : [...previous.days, day].sort((a, b) => {
+              const orderA = a === 0 ? 7 : a
+              const orderB = b === 0 ? 7 : b
+
+              return orderA - orderB
+            })
+      }
+    })
   }
 
-  const handleSaveRoutine = event => {
+  const handleSaveRoutine = async event => {
     event.preventDefault()
 
     if (!form.title.trim()) {
@@ -440,53 +582,86 @@ function DailyRoutine () {
       return
     }
 
-    if (editingRoutine) {
-      setRoutines(previous =>
-        previous.map(routine =>
-          routine.id === editingRoutine.id
-            ? { ...routine, ...form, days: [...form.days] }
-            : routine
-        )
-      )
-      showMessage(
-        'success',
-        'Routine updated',
-        'Your routine has been updated successfully.'
-      )
-    } else {
-      const newRoutine = {
-        id: `routine-${Date.now()}`,
-        ...form,
-        days: [...form.days],
-        completedDates: []
-      }
-      setRoutines(previous => [...previous, newRoutine])
-      showMessage(
-        'success',
-        'Routine created',
-        'Your new routine has been added.'
-      )
+    const payload = {
+      title: form.title.trim(),
+      category: form.category,
+      startTime: form.startTime,
+      endTime: form.endTime,
+      days: [...form.days],
+      description: form.description || '',
+      completedDates: editingRoutine?.completedDates || []
     }
 
-    closeRoutineModal()
+    try {
+      if (editingRoutine) {
+        const response = await API.put(
+          `/daily-routines/${editingRoutine.id}`,
+          payload
+        )
+
+        const updated = normalizeRoutine(response.data.routine)
+
+        setRoutines(previous =>
+          previous.map(item => (item.id === editingRoutine.id ? updated : item))
+        )
+
+        showMessage(
+          'success',
+          'Routine updated',
+          'Your routine and selected days have been updated successfully.'
+        )
+      } else {
+        const response = await API.post('/daily-routines', payload)
+
+        const created = normalizeRoutine(response.data.routine)
+
+        setRoutines(previous => [...previous, created])
+
+        showMessage(
+          'success',
+          'Routine created',
+          'Your new routine has been added.'
+        )
+      }
+
+      closeRoutineModal()
+    } catch (error) {
+      const status = error.response?.status
+
+      showMessage(
+        status === 409 ? 'warning' : 'error',
+        status === 409 ? 'Time conflict detected' : 'Unable to save routine',
+        error.response?.data?.message || 'Please try again.'
+      )
+    }
   }
 
-  const toggleCompletion = routine => {
-    setRoutines(previous =>
-      previous.map(item => {
-        if (item.id !== routine.id) return item
+  const toggleCompletion = async routine => {
+    const completedDates = routine.completedDates || []
 
-        const completedDates = item.completedDates || []
-        const alreadyCompleted = completedDates.includes(selectedDate)
+    const alreadyCompleted = completedDates.includes(selectedDate)
 
-        return {
-          ...item,
-          completedDates: alreadyCompleted
-            ? completedDates.filter(date => date !== selectedDate)
-            : [...completedDates, selectedDate]
-        }
+    const nextDates = alreadyCompleted
+      ? completedDates.filter(date => date !== selectedDate)
+      : [...completedDates, selectedDate]
+
+    try {
+      const response = await API.put(`/daily-routines/${routine.id}`, {
+        completedDates: nextDates
       })
-    )
+
+      const updated = normalizeRoutine(response.data.routine)
+
+      setRoutines(previous =>
+        previous.map(item => (item.id === routine.id ? updated : item))
+      )
+    } catch (error) {
+      showMessage(
+        'error',
+        'Unable to update progress',
+        error.response?.data?.message || 'Please try again.'
+      )
+    }
   }
 
   const confirmDelete = routine => {
@@ -494,24 +669,35 @@ function DailyRoutine () {
     setShowDeleteModal(true)
   }
 
-  const handleDeleteRoutine = () => {
+  const handleDeleteRoutine = async () => {
     if (!deletingRoutine) return
 
-    setRoutines(previous =>
-      previous.filter(item => item.id !== deletingRoutine.id)
-    )
-    setShowDeleteModal(false)
-    setDeletingRoutine(null)
-    showMessage(
-      'success',
-      'Routine deleted',
-      'The routine has been removed from your plan.'
-    )
+    try {
+      await API.delete(`/daily-routines/${deletingRoutine.id}`)
+
+      setRoutines(previous =>
+        previous.filter(item => item.id !== deletingRoutine.id)
+      )
+
+      setShowDeleteModal(false)
+      setDeletingRoutine(null)
+
+      showMessage(
+        'success',
+        'Routine deleted',
+        'The routine has been removed from your plan.'
+      )
+    } catch (error) {
+      showMessage(
+        'error',
+        'Unable to delete routine',
+        error.response?.data?.message || 'Please try again.'
+      )
+    }
   }
 
-  const applyTemplate = template => {
-    const templateRoutines = template.routines.map((item, index) => ({
-      id: `routine-${Date.now()}-${index}`,
+  const applyTemplate = async template => {
+    const templateRoutines = template.routines.map(item => ({
       title: item[0],
       category: item[1],
       startTime: item[2],
@@ -521,17 +707,17 @@ function DailyRoutine () {
       completedDates: []
     }))
 
-    const combined = [...routines, ...templateRoutines]
-    const conflicts = []
+    const combined = [...routines]
 
     for (const candidate of templateRoutines) {
       const candidateStart = timeToMinutes(candidate.startTime)
+
       const candidateEnd = timeToMinutes(candidate.endTime)
 
       const conflict = combined.find(existing => {
-        if (existing.id === candidate.id) return false
-        if (!existing.days.some(day => candidate.days.includes(day)))
+        if (!existing.days.some(day => candidate.days.includes(day))) {
           return false
+        }
 
         return (
           candidateStart < timeToMinutes(existing.endTime) &&
@@ -539,32 +725,63 @@ function DailyRoutine () {
         )
       })
 
-      if (conflict)
-        conflicts.push(`${candidate.title} conflicts with ${conflict.title}`)
+      if (conflict) {
+        showMessage(
+          'warning',
+          'Template has time conflicts',
+          `"${candidate.title}" overlaps with "${conflict.title}". Remove or edit conflicting activities first.`
+        )
+        return
+      }
+
+      combined.push({
+        ...candidate,
+        id: `temporary-${candidate.title}`
+      })
     }
 
-    if (conflicts.length) {
+    try {
+      const createdRoutines = []
+
+      for (const payload of templateRoutines) {
+        const response = await API.post('/daily-routines', payload)
+
+        createdRoutines.push(normalizeRoutine(response.data.routine))
+      }
+
+      setRoutines(previous => [...previous, ...createdRoutines])
+
+      setShowTemplateModal(false)
+      setActiveTemplate(null)
+
       showMessage(
-        'warning',
-        'Template has time conflicts',
-        'Some template activities overlap with your existing routine. Remove or edit conflicting activities first.'
+        'success',
+        'Template added',
+        `${template.name} has been added to your weekly routine.`
       )
-      return
-    }
+    } catch (error) {
+      try {
+        const response = await API.get('/daily-routines')
 
-    setRoutines(combined)
-    setShowTemplateModal(false)
-    setActiveTemplate(null)
-    showMessage(
-      'success',
-      'Template added',
-      `${template.name} has been added to your weekly routine.`
-    )
+        setRoutines((response.data.routines || []).map(normalizeRoutine))
+      } catch {
+        // Retain currently displayed routines.
+      }
+
+      showMessage(
+        error.response?.status === 409 ? 'warning' : 'error',
+        'Template could not be fully added',
+        error.response?.data?.message ||
+          'Please try again. Any routines already saved remain in your account.'
+      )
+    }
   }
 
   const changeDate = direction => {
     const nextDate = new Date(selectedDateObject)
+
     nextDate.setDate(nextDate.getDate() + direction)
+
     setSelectedDate(getDateKey(nextDate))
     setSelectedDay(nextDate.getDay())
   }
@@ -575,19 +792,26 @@ function DailyRoutine () {
   }
 
   const getRoutineStatus = routine => {
-    if (routine.completedDates?.includes(selectedDate)) return 'completed'
+    if (routine.completedDates?.includes(selectedDate)) {
+      return 'completed'
+    }
 
     if (selectedDate < todayKey()) return 'missed'
-
     if (selectedDate > todayKey()) return 'upcoming'
 
     const now = new Date()
+
     const currentMinutes = now.getHours() * 60 + now.getMinutes()
+
     const start = timeToMinutes(routine.startTime)
     const end = timeToMinutes(routine.endTime)
 
     if (currentMinutes > end) return 'missed'
-    if (currentMinutes >= start && currentMinutes <= end) return 'ongoing'
+
+    if (currentMinutes >= start && currentMinutes <= end) {
+      return 'ongoing'
+    }
+
     return 'upcoming'
   }
 
@@ -598,6 +822,7 @@ function DailyRoutine () {
       upcoming: 'Upcoming',
       ongoing: 'In progress'
     }
+
     return labels[status] || status
   }
 
@@ -622,6 +847,12 @@ function DailyRoutine () {
         />
 
         <div className='dashboard-content daily-routine-page'>
+          {isLoading && (
+            <div className='routine-loading-state' role='status'>
+              Loading your routines...
+            </div>
+          )}
+
           <motion.div
             className='daily-routine-heading'
             initial={{ opacity: 0, y: 18 }}
@@ -629,9 +860,12 @@ function DailyRoutine () {
           >
             <div>
               <span className='routine-eyebrow'>
-                <Sparkles size={15} /> BUILD BETTER HABITS
+                <Sparkles size={15} />
+                BUILD BETTER HABITS
               </span>
+
               <h1>Daily Routine</h1>
+
               <p>
                 Create a healthy structure for your day and stay consistent.
               </p>
@@ -642,10 +876,13 @@ function DailyRoutine () {
                 className='routine-template-button'
                 onClick={() => setShowTemplateModal(true)}
               >
-                <Sparkles size={17} /> Use Template
+                <Sparkles size={17} />
+                Use Template
               </button>
+
               <button className='routine-primary-button' onClick={openAddModal}>
-                <Plus size={18} /> Add Routine
+                <Plus size={18} />
+                Add Routine
               </button>
             </div>
           </motion.div>
@@ -655,6 +892,7 @@ function DailyRoutine () {
               <div className='routine-stat-icon coral'>
                 <Activity size={21} />
               </div>
+
               <div>
                 <span>Today's activities</span>
                 <strong>{selectedDayRoutines.length}</strong>
@@ -666,6 +904,7 @@ function DailyRoutine () {
               <div className='routine-stat-icon teal'>
                 <CheckCircle2 size={21} />
               </div>
+
               <div>
                 <span>Completed</span>
                 <strong>
@@ -679,6 +918,7 @@ function DailyRoutine () {
               <div className='routine-stat-icon purple'>
                 <Clock3 size={21} />
               </div>
+
               <div>
                 <span>Planned time</span>
                 <strong>
@@ -692,6 +932,7 @@ function DailyRoutine () {
               <div className='routine-stat-icon orange'>
                 <Flame size={21} />
               </div>
+
               <div>
                 <span>Daily progress</span>
                 <strong>{progress}%</strong>
@@ -706,9 +947,12 @@ function DailyRoutine () {
                 <span className='routine-section-kicker'>
                   YOUR DAILY CONSISTENCY
                 </span>
+
                 <h2>You're making progress!</h2>
+
                 <p>Small habits repeated daily create meaningful change.</p>
               </div>
+
               <div className='routine-progress-number'>{progress}%</div>
             </div>
 
@@ -723,6 +967,7 @@ function DailyRoutine () {
 
             <div className='routine-progress-footer'>
               <span>{completedCount} completed</span>
+
               <span>
                 {Math.max(0, selectedDayRoutines.length - completedCount)}{' '}
                 remaining
@@ -739,17 +984,22 @@ function DailyRoutine () {
               <div className='routine-upcoming-icon'>
                 <AlarmClock size={23} />
               </div>
+
               <div className='routine-upcoming-info'>
                 <span>NEXT UP</span>
+
                 <h3>{upcomingRoutine.title}</h3>
+
                 <p>
-                  Starts at {formatTime(upcomingRoutine.startTime)} ·{' '}
+                  Starts at {formatTime(upcomingRoutine.startTime)}
+                  {' · '}
                   {getDuration(
                     upcomingRoutine.startTime,
                     upcomingRoutine.endTime
                   )}
                 </p>
               </div>
+
               <div className='routine-upcoming-time'>
                 {formatTime(upcomingRoutine.startTime)}
               </div>
@@ -760,7 +1010,9 @@ function DailyRoutine () {
             <div className='routine-section-header'>
               <div>
                 <span className='routine-section-kicker'>YOUR WEEKLY PLAN</span>
+
                 <h2>Routine planner</h2>
+
                 <p>Select a day to see your planned routine.</p>
               </div>
 
@@ -771,9 +1023,11 @@ function DailyRoutine () {
                 >
                   <ChevronLeft size={19} />
                 </button>
+
                 <button className='routine-today-button' onClick={goToToday}>
                   Today
                 </button>
+
                 <button onClick={() => changeDate(1)} aria-label='Next day'>
                   <ChevronRight size={19} />
                 </button>
@@ -793,8 +1047,11 @@ function DailyRoutine () {
                   }}
                 >
                   <span>{item.short}</span>
+
                   <strong>{item.date.getDate()}</strong>
+
                   <small>{getDayStats(item.day)} routines</small>
+
                   {item.key === todayKey() && <i />}
                 </button>
               ))}
@@ -809,6 +1066,7 @@ function DailyRoutine () {
                     month: 'long'
                   })}
                 </h3>
+
                 <span>{selectedDayRoutines.length} planned activities</span>
               </div>
 
@@ -827,6 +1085,7 @@ function DailyRoutine () {
                   onChange={event => setFilterCategory(event.target.value)}
                 >
                   <option value='All'>All categories</option>
+
                   {CATEGORIES.map(category => (
                     <option key={category} value={category}>
                       {category}
@@ -840,8 +1099,14 @@ function DailyRoutine () {
               {selectedDayRoutines.length ? (
                 selectedDayRoutines.map((routine, index) => {
                   const Icon = ICONS[routine.category] || Activity
+
                   const status = getRoutineStatus(routine)
+
                   const completed = status === 'completed'
+
+                  // These labels always come from the latest
+                  // routine.days value returned by MongoDB.
+                  const routineDays = getRoutineDayLabels(routine.days)
 
                   return (
                     <motion.article
@@ -849,25 +1114,38 @@ function DailyRoutine () {
                         completed ? 'is-completed' : ''
                       }`}
                       key={routine.id}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: index * 0.035 }}
+                      initial={{
+                        opacity: 0,
+                        y: 12
+                      }}
+                      animate={{
+                        opacity: 1,
+                        y: 0
+                      }}
+                      transition={{
+                        delay: index * 0.035
+                      }}
                     >
                       <div className='routine-time-column'>
                         <strong>{formatTime(routine.startTime)}</strong>
+
                         <span>{formatTime(routine.endTime)}</span>
                       </div>
 
                       <div
                         className='routine-timeline-marker'
-                        style={{ '--routine-color': COLORS[routine.category] }}
+                        style={{
+                          '--routine-color': COLORS[routine.category]
+                        }}
                       >
                         <span />
                       </div>
 
                       <div
                         className='routine-activity-card'
-                        style={{ '--routine-color': COLORS[routine.category] }}
+                        style={{
+                          '--routine-color': COLORS[routine.category]
+                        }}
                       >
                         <div className='routine-activity-icon'>
                           <Icon size={20} />
@@ -876,6 +1154,7 @@ function DailyRoutine () {
                         <div className='routine-activity-content'>
                           <div className='routine-activity-title-row'>
                             <h4>{routine.title}</h4>
+
                             <span className={`routine-status ${status}`}>
                               {getStatusLabel(status)}
                             </span>
@@ -885,14 +1164,35 @@ function DailyRoutine () {
 
                           <div className='routine-activity-meta'>
                             <span>{routine.category}</span>
+
                             <span>
                               {getDuration(routine.startTime, routine.endTime)}
                             </span>
+
                             <span>
                               {routine.days.length === 7
                                 ? 'Every day'
                                 : `${routine.days.length} days/week`}
                             </span>
+                          </div>
+
+                          {/* Selected repeat days */}
+                          <div className='routine-card-days'>
+                            <span className='routine-card-days-label'>
+                              <RotateCcw size={12} />
+                              Repeats:
+                            </span>
+
+                            <div className='routine-card-day-list'>
+                              {routineDays.map(day => (
+                                <span
+                                  key={`${routine.id}-${day}`}
+                                  className='routine-card-day-chip'
+                                >
+                                  {day}
+                                </span>
+                              ))}
+                            </div>
                           </div>
                         </div>
 
@@ -910,12 +1210,14 @@ function DailyRoutine () {
                           >
                             <Check size={17} />
                           </button>
+
                           <button
                             onClick={() => openEditModal(routine)}
                             title='Edit routine'
                           >
                             <Edit3 size={16} />
                           </button>
+
                           <button
                             className='delete'
                             onClick={() => confirmDelete(routine)}
@@ -933,16 +1235,20 @@ function DailyRoutine () {
                   <div>
                     <Sun size={30} />
                   </div>
+
                   <h3>No routines planned</h3>
+
                   <p>
                     Add a routine or choose a ready-made template to organize
                     this day.
                   </p>
+
                   <button
                     className='routine-primary-button'
                     onClick={openAddModal}
                   >
-                    <Plus size={17} /> Create routine
+                    <Plus size={17} />
+                    Create routine
                   </button>
                 </div>
               )}
@@ -954,11 +1260,14 @@ function DailyRoutine () {
               <div className='routine-tips-icon'>
                 <Sparkles size={20} />
               </div>
+
               <div>
                 <span className='routine-section-kicker'>
                   A LITTLE REMINDER
                 </span>
+
                 <h3>Consistency over perfection</h3>
+
                 <p>
                   You don't need a perfect day. Just keep showing up for the
                   habits that matter to you.
@@ -970,9 +1279,12 @@ function DailyRoutine () {
               <div className='routine-quick-icon'>
                 <RotateCcw size={20} />
               </div>
+
               <div>
                 <span className='routine-section-kicker'>ROUTINE SUMMARY</span>
+
                 <h3>{routines.length} active routine blocks</h3>
+
                 <p>
                   Your routine repeats automatically on the days you selected.
                   Completion is tracked separately for each date.
@@ -984,6 +1296,7 @@ function DailyRoutine () {
       </main>
 
       <AnimatePresence>
+        {/* ADD / EDIT ROUTINE MODAL */}
         {showRoutineModal && (
           <motion.div
             className='routine-modal-backdrop'
@@ -991,14 +1304,28 @@ function DailyRoutine () {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onMouseDown={event => {
-              if (event.target === event.currentTarget) closeRoutineModal()
+              if (event.target === event.currentTarget) {
+                closeRoutineModal()
+              }
             }}
           >
             <motion.div
               className='routine-modal'
-              initial={{ opacity: 0, y: 25, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 15, scale: 0.98 }}
+              initial={{
+                opacity: 0,
+                y: 25,
+                scale: 0.97
+              }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1
+              }}
+              exit={{
+                opacity: 0,
+                y: 15,
+                scale: 0.98
+              }}
             >
               <div className='routine-modal-header'>
                 <div>
@@ -1007,9 +1334,12 @@ function DailyRoutine () {
                       ? 'UPDATE YOUR PLAN'
                       : 'BUILD A BETTER HABIT'}
                   </span>
+
                   <h2>{editingRoutine ? 'Edit Routine' : 'Add New Routine'}</h2>
+
                   <p>Set a time and choose the days this routine repeats.</p>
                 </div>
+
                 <button onClick={closeRoutineModal}>
                   <X size={20} />
                 </button>
@@ -1018,12 +1348,16 @@ function DailyRoutine () {
               <form onSubmit={handleSaveRoutine}>
                 <label className='routine-form-field'>
                   <span>Routine name</span>
+
                   <input
                     type='text'
                     placeholder='e.g. Morning study session'
                     value={form.title}
                     onChange={event =>
-                      setForm({ ...form, title: event.target.value })
+                      setForm({
+                        ...form,
+                        title: event.target.value
+                      })
                     }
                     maxLength={70}
                     autoFocus
@@ -1032,10 +1366,14 @@ function DailyRoutine () {
 
                 <label className='routine-form-field'>
                   <span>Category</span>
+
                   <select
                     value={form.category}
                     onChange={event =>
-                      setForm({ ...form, category: event.target.value })
+                      setForm({
+                        ...form,
+                        category: event.target.value
+                      })
                     }
                   >
                     {CATEGORIES.map(category => (
@@ -1049,42 +1387,100 @@ function DailyRoutine () {
                 <div className='routine-time-fields'>
                   <label className='routine-form-field'>
                     <span>Start time</span>
+
                     <input
                       type='time'
                       value={form.startTime}
                       onChange={event =>
-                        setForm({ ...form, startTime: event.target.value })
+                        setForm({
+                          ...form,
+                          startTime: event.target.value
+                        })
                       }
                     />
                   </label>
 
                   <label className='routine-form-field'>
                     <span>End time</span>
+
                     <input
                       type='time'
                       value={form.endTime}
                       onChange={event =>
-                        setForm({ ...form, endTime: event.target.value })
+                        setForm({
+                          ...form,
+                          endTime: event.target.value
+                        })
                       }
                     />
                   </label>
                 </div>
 
+                {/* DAY SELECTOR */}
                 <div className='routine-form-field'>
                   <span>Repeat on</span>
+
                   <div className='routine-day-picker'>
-                    {DAYS.map(day => (
-                      <button
-                        type='button'
-                        key={day.value}
-                        className={
-                          form.days.includes(day.value) ? 'selected' : ''
-                        }
-                        onClick={() => toggleFormDay(day.value)}
-                      >
-                        {day.short}
-                      </button>
-                    ))}
+                    {DAYS.map(day => {
+                      const isSelected = form.days.includes(day.value)
+
+                      return (
+                        <button
+                          type='button'
+                          key={day.value}
+                          className={isSelected ? 'selected' : ''}
+                          aria-pressed={isSelected}
+                          onClick={() => toggleFormDay(day.value)}
+                          style={{
+                            background: isSelected
+                              ? 'var(--primary, #E97860)'
+                              : 'var(--card-bg, #FFFFFF)',
+                            color: isSelected
+                              ? '#FFFFFF'
+                              : 'var(--text-secondary, #77717B)',
+                            borderColor: isSelected
+                              ? 'var(--primary, #E97860)'
+                              : 'var(--border-color, #EDDFD8)',
+                            boxShadow: isSelected
+                              ? '0 5px 14px rgba(233, 120, 96, 0.25)'
+                              : 'none',
+                            transform: isSelected
+                              ? 'translateY(-2px)'
+                              : 'translateY(0)',
+                            fontWeight: isSelected ? 700 : 500,
+                            transition: 'all 0.2s ease'
+                          }}
+                        >
+                          {isSelected && <Check size={13} strokeWidth={3} />}
+
+                          {day.short}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Selected day feedback */}
+                  <div className='routine-selected-days-feedback'>
+                    {form.days.length > 0 ? (
+                      <>
+                        <CheckCircle2 size={15} />
+
+                        <span>
+                          {form.days.length}{' '}
+                          {form.days.length === 1 ? 'day' : 'days'} selected:
+                        </span>
+
+                        <strong>
+                          {getRoutineDayLabels(form.days).join(', ')}
+                        </strong>
+                      </>
+                    ) : (
+                      <>
+                        <Activity size={15} />
+
+                        <span>Please select at least one day.</span>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1092,12 +1488,16 @@ function DailyRoutine () {
                   <span>
                     Description <small>(optional)</small>
                   </span>
+
                   <textarea
                     rows='3'
                     placeholder='Add a short note about this routine...'
                     value={form.description}
                     onChange={event =>
-                      setForm({ ...form, description: event.target.value })
+                      setForm({
+                        ...form,
+                        description: event.target.value
+                      })
                     }
                     maxLength={180}
                   />
@@ -1111,8 +1511,10 @@ function DailyRoutine () {
                   >
                     Cancel
                   </button>
+
                   <button type='submit' className='routine-primary-button'>
-                    <Save size={17} />{' '}
+                    <Save size={17} />
+
                     {editingRoutine ? 'Save Changes' : 'Create Routine'}
                   </button>
                 </div>
@@ -1121,6 +1523,7 @@ function DailyRoutine () {
           </motion.div>
         )}
 
+        {/* DELETE CONFIRMATION MODAL */}
         {showDeleteModal && (
           <motion.div
             className='routine-modal-backdrop'
@@ -1137,10 +1540,13 @@ function DailyRoutine () {
               <div className='routine-confirm-icon'>
                 <Trash2 size={24} />
               </div>
+
               <h2>Delete this routine?</h2>
+
               <p>
                 {deletingRoutine?.title} will be removed from all selected days.
               </p>
+
               <div className='routine-modal-actions'>
                 <button
                   className='routine-cancel-button'
@@ -1148,17 +1554,20 @@ function DailyRoutine () {
                 >
                   Keep Routine
                 </button>
+
                 <button
                   className='routine-delete-confirm'
                   onClick={handleDeleteRoutine}
                 >
-                  <Trash2 size={16} /> Delete
+                  <Trash2 size={16} />
+                  Delete
                 </button>
               </div>
             </motion.div>
           </motion.div>
         )}
 
+        {/* TEMPLATE MODAL */}
         {showTemplateModal && (
           <motion.div
             className='routine-modal-backdrop'
@@ -1166,24 +1575,39 @@ function DailyRoutine () {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onMouseDown={event => {
-              if (event.target === event.currentTarget)
+              if (event.target === event.currentTarget) {
                 setShowTemplateModal(false)
+              }
             }}
           >
             <motion.div
               className='routine-template-modal'
-              initial={{ opacity: 0, y: 22, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 15 }}
+              initial={{
+                opacity: 0,
+                y: 22,
+                scale: 0.97
+              }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1
+              }}
+              exit={{
+                opacity: 0,
+                y: 15
+              }}
             >
               <div className='routine-modal-header'>
                 <div>
                   <span className='routine-section-kicker'>
                     GET STARTED QUICKLY
                   </span>
+
                   <h2>Choose a routine template</h2>
+
                   <p>Start with a structure and customize it later.</p>
                 </div>
+
                 <button onClick={() => setShowTemplateModal(false)}>
                   <X size={20} />
                 </button>
@@ -1192,6 +1616,7 @@ function DailyRoutine () {
               <div className='routine-template-list'>
                 {TEMPLATES.map(template => {
                   const Icon = template.icon
+
                   return (
                     <button
                       className={`routine-template-option ${
@@ -1203,13 +1628,17 @@ function DailyRoutine () {
                       <div className='routine-template-option-icon'>
                         <Icon size={22} />
                       </div>
+
                       <div>
                         <strong>{template.name}</strong>
+
                         <span>{template.description}</span>
+
                         <small>
                           {template.routines.length} routine activities
                         </small>
                       </div>
+
                       <span className='routine-template-radio'>
                         {activeTemplate === template.id && <Check size={14} />}
                       </span>
@@ -1225,6 +1654,7 @@ function DailyRoutine () {
                 >
                   Cancel
                 </button>
+
                 <button
                   className='routine-primary-button'
                   disabled={!activeTemplate}
@@ -1232,16 +1662,21 @@ function DailyRoutine () {
                     const selectedTemplate = TEMPLATES.find(
                       item => item.id === activeTemplate
                     )
-                    if (selectedTemplate) applyTemplate(selectedTemplate)
+
+                    if (selectedTemplate) {
+                      applyTemplate(selectedTemplate)
+                    }
                   }}
                 >
-                  <Plus size={17} /> Add Template
+                  <Plus size={17} />
+                  Add Template
                 </button>
               </div>
             </motion.div>
           </motion.div>
         )}
 
+        {/* SUCCESS / ERROR / WARNING MESSAGE MODAL */}
         {message && (
           <motion.div
             className='routine-message-backdrop'
@@ -1249,14 +1684,27 @@ function DailyRoutine () {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onMouseDown={event => {
-              if (event.target === event.currentTarget) setMessage(null)
+              if (event.target === event.currentTarget) {
+                setMessage(null)
+              }
             }}
           >
             <motion.div
               className='routine-message-modal'
-              initial={{ opacity: 0, y: 18, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12 }}
+              initial={{
+                opacity: 0,
+                y: 18,
+                scale: 0.97
+              }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1
+              }}
+              exit={{
+                opacity: 0,
+                y: 12
+              }}
             >
               <div className={`routine-message-icon ${message.type}`}>
                 {message.type === 'success' ? (
@@ -1267,8 +1715,11 @@ function DailyRoutine () {
                   <X size={25} />
                 )}
               </div>
+
               <h3>{message.title}</h3>
+
               <p>{message.description}</p>
+
               <button
                 className='routine-primary-button'
                 onClick={() => setMessage(null)}

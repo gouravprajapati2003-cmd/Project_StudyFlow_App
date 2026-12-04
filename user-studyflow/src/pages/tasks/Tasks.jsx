@@ -21,59 +21,21 @@ import {
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
+import API from '../../services/api'
 import '../../styles/Tasks.css'
 
 const STORAGE_KEY = 'studyflow_tasks'
 
-const today = new Date().toISOString().split('T')[0]
+const getToday = () => {
+  const date = new Date()
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
 
-const initialTasks = [
-  {
-    id: 1,
-    title: 'Complete DSA Assignment',
-    subject: 'Data Structures & Algorithms',
-    description: 'Complete the linked list and tree questions.',
-    dueDate: '2026-12-03',
-    priority: 'High',
-    status: 'Pending'
-  },
-  {
-    id: 2,
-    title: 'Revise DBMS Normalization',
-    subject: 'Database Management',
-    description: 'Revise 1NF, 2NF, 3NF and BCNF.',
-    dueDate: '2026-12-04',
-    priority: 'Medium',
-    status: 'In Progress'
-  },
-  {
-    id: 3,
-    title: 'JavaScript Practice',
-    subject: 'JavaScript Programming',
-    description: 'Practice promises, async and await.',
-    dueDate: '2026-12-02',
-    priority: 'High',
-    status: 'Completed'
-  },
-  {
-    id: 4,
-    title: 'Read Operating Systems Notes',
-    subject: 'Operating Systems',
-    description: 'Revise process scheduling algorithms.',
-    dueDate: '2026-12-06',
-    priority: 'Low',
-    status: 'Pending'
-  },
-  {
-    id: 5,
-    title: 'Computer Networks Preparation',
-    subject: 'Computer Networks',
-    description: 'Study the OSI and TCP/IP models.',
-    dueDate: '2026-12-05',
-    priority: 'Medium',
-    status: 'In Progress'
-  }
-]
+  return `${year}-${month}-${day}`
+}
+
+const today = getToday()
 
 const emptyForm = {
   title: '',
@@ -116,21 +78,27 @@ const modalVariants = {
   }
 }
 
+// Normalize MongoDB task response for the existing UI
+const normalizeTask = task => ({
+  ...task,
+  id: task._id,
+  dueDate:
+    typeof task.dueDate === 'string'
+      ? task.dueDate.slice(0, 10)
+      : new Date(task.dueDate).toISOString().slice(0, 10),
+  description: task.description || ''
+})
+
+const getErrorMessage = (error, fallback) =>
+  error.response?.data?.message || error.message || fallback
+
 const Tasks = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [tasks, setTasks] = useState(() => {
-    try {
-      const savedTasks = localStorage.getItem(STORAGE_KEY)
-      return savedTasks === null ? initialTasks : JSON.parse(savedTasks)
-    } catch {
-      return initialTasks
-    }
-  })
 
-  // Keep tasks available across pages so Notifications can read their deadlines.
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
-  }, [tasks])
+  const [tasks, setTasks] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
 
   const [searchTerm, setSearchTerm] = useState('')
   const [priorityFilter, setPriorityFilter] = useState('All')
@@ -149,7 +117,48 @@ const Tasks = () => {
     message: ''
   })
 
+  // Fetch tasks from MongoDB
+  const fetchTasks = async () => {
+    try {
+      setIsLoading(true)
+
+      const response = await API.get('/tasks')
+      const serverTasks = response.data?.tasks
+
+      if (!Array.isArray(serverTasks)) {
+        throw new Error('Invalid tasks response from server.')
+      }
+
+      const normalizedTasks = serverTasks.map(normalizeTask)
+
+      setTasks(normalizedTasks)
+
+      // Keep a synced copy for the Notifications page.
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizedTasks))
+    } catch (error) {
+      showMessage(
+        'error',
+        'Unable to Load Tasks',
+        getErrorMessage(error, 'Unable to fetch your tasks. Please try again.')
+      )
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    fetchTasks()
+  }, [])
+
+  // Sync server-backed tasks for Notifications compatibility.
+  useEffect(() => {
+    if (!isLoading) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
+    }
+  }, [tasks, isLoading])
+
   const totalTasks = tasks.length
+
   const completedTasks = tasks.filter(
     task => task.status === 'Completed'
   ).length
@@ -180,7 +189,12 @@ const Tasks = () => {
   }, [tasks, searchTerm, priorityFilter, statusFilter])
 
   const showMessage = (type, title, message) => {
-    setMessageModal({ open: true, type, title, message })
+    setMessageModal({
+      open: true,
+      type,
+      title,
+      message
+    })
   }
 
   const closeMessageModal = () => {
@@ -195,18 +209,22 @@ const Tasks = () => {
 
   const openEditModal = task => {
     setEditingId(task.id)
+
     setTaskForm({
       title: task.title,
       subject: task.subject,
-      description: task.description,
+      description: task.description || '',
       dueDate: task.dueDate,
       priority: task.priority,
       status: task.status
     })
+
     setShowFormModal(true)
   }
 
   const closeFormModal = () => {
+    if (isSubmitting) return
+
     setShowFormModal(false)
     setEditingId(null)
     setTaskForm({ ...emptyForm })
@@ -214,11 +232,18 @@ const Tasks = () => {
 
   const handleFormChange = e => {
     const { name, value } = e.target
-    setTaskForm(prev => ({ ...prev, [name]: value }))
+
+    setTaskForm(prev => ({
+      ...prev,
+      [name]: value
+    }))
   }
 
-  const handleSubmit = e => {
+  // CREATE / UPDATE TASK
+  const handleSubmit = async e => {
     e.preventDefault()
+
+    if (isSubmitting) return
 
     const title = taskForm.title.trim()
     const subject = taskForm.subject.trim()
@@ -232,8 +257,16 @@ const Tasks = () => {
       return
     }
 
+    if (title.length > 100 || subject.length > 80) {
+      showMessage(
+        'error',
+        'Invalid Details',
+        'Please check the maximum allowed length of task title and subject.'
+      )
+      return
+    }
+
     const taskData = {
-      id: editingId || Date.now(),
       title,
       subject,
       description: taskForm.description.trim(),
@@ -242,55 +275,127 @@ const Tasks = () => {
       status: taskForm.status
     }
 
-    if (editingId) {
+    try {
+      setIsSubmitting(true)
+
+      if (editingId) {
+        const response = await API.put(`/tasks/${editingId}`, taskData)
+
+        const savedTask = response.data?.task
+
+        if (!savedTask) {
+          throw new Error('The server did not return the updated task.')
+        }
+
+        const normalizedTask = normalizeTask(savedTask)
+
+        setTasks(prev =>
+          prev.map(task => (task.id === editingId ? normalizedTask : task))
+        )
+
+        setShowFormModal(false)
+        setEditingId(null)
+        setTaskForm({ ...emptyForm })
+
+        showMessage(
+          'success',
+          'Task Updated',
+          `${title} has been updated successfully.`
+        )
+      } else {
+        const response = await API.post('/tasks', taskData)
+        const savedTask = response.data?.task
+
+        if (!savedTask) {
+          throw new Error('The server did not return the created task.')
+        }
+
+        const normalizedTask = normalizeTask(savedTask)
+
+        setTasks(prev => [normalizedTask, ...prev])
+
+        setShowFormModal(false)
+        setTaskForm({ ...emptyForm })
+
+        showMessage(
+          'success',
+          'Task Added',
+          `${title} has been added successfully.`
+        )
+      }
+    } catch (error) {
+      showMessage(
+        'error',
+        editingId ? 'Update Failed' : 'Unable to Add Task',
+        getErrorMessage(error, 'Something went wrong. Please try again.')
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  // TOGGLE TASK STATUS
+  const toggleTaskStatus = async task => {
+    const nextStatus = task.status === 'Completed' ? 'Pending' : 'Completed'
+
+    try {
+      const response = await API.put(`/tasks/${task.id}`, {
+        status: nextStatus
+      })
+
+      const savedTask = response.data?.task
+
+      if (!savedTask) {
+        throw new Error('The server did not return the updated task.')
+      }
+
+      const normalizedTask = normalizeTask(savedTask)
+
       setTasks(prev =>
-        prev.map(task => (task.id === editingId ? taskData : task))
+        prev.map(item => (item.id === task.id ? normalizedTask : item))
       )
-
-      closeFormModal()
-
+    } catch (error) {
       showMessage(
-        'success',
-        'Task Updated',
-        `${title} has been updated successfully.`
-      )
-    } else {
-      setTasks(prev => [taskData, ...prev])
-
-      closeFormModal()
-
-      showMessage(
-        'success',
-        'Task Added',
-        `${title} has been added successfully.`
+        'error',
+        'Status Update Failed',
+        getErrorMessage(
+          error,
+          'Unable to update task status. Please try again.'
+        )
       )
     }
   }
 
-  const toggleTaskStatus = task => {
-    const nextStatus = task.status === 'Completed' ? 'Pending' : 'Completed'
-
-    setTasks(prev =>
-      prev.map(item =>
-        item.id === task.id ? { ...item, status: nextStatus } : item
-      )
-    )
-  }
-
-  const handleDeleteTask = () => {
-    if (!deleteTarget) return
+  // DELETE TASK
+  const handleDeleteTask = async () => {
+    if (!deleteTarget || isDeleting) return
 
     const deletedTitle = deleteTarget.title
+    const deletedId = deleteTarget.id
 
-    setTasks(prev => prev.filter(task => task.id !== deleteTarget.id))
+    try {
+      setIsDeleting(true)
 
-    setDeleteTarget(null)
+      await API.delete(`/tasks/${deletedId}`)
 
-    showMessage(
-      'success',
-      'Task Deleted',
-      `${deletedTitle} has been deleted successfully.`
-    )
+      setTasks(prev => prev.filter(task => task.id !== deletedId))
+
+      setDeleteTarget(null)
+
+      showMessage(
+        'success',
+        'Task Deleted',
+        `${deletedTitle} has been deleted successfully.`
+      )
+    } catch (error) {
+      showMessage(
+        'error',
+        'Delete Failed',
+        getErrorMessage(error, 'Unable to delete this task. Please try again.')
+      )
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   const formatDate = date => {
@@ -391,7 +496,6 @@ const Tasks = () => {
                   transition={{ delay: index * 0.1, duration: 0.45 }}
                   whileHover={{
                     y: -7,
-                    scale: 1.02,
                     transition: { duration: 0.25 }
                   }}
                 >
@@ -465,150 +569,167 @@ const Tasks = () => {
 
           {/* TASK LIST */}
           <div className='tasks-list'>
-            <AnimatePresence mode='popLayout'>
-              {filteredTasks.length > 0 ? (
-                filteredTasks.map((task, index) => {
-                  const dueLabel = getDueLabel(task.dueDate)
+            {isLoading ? (
+              <motion.div
+                className='tasks-empty'
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+              >
+                <Clock3 size={38} />
+                <h3>Loading Tasks...</h3>
+                <p>Fetching your tasks from StudyFlow.</p>
+              </motion.div>
+            ) : (
+              <AnimatePresence mode='popLayout'>
+                {filteredTasks.length > 0 ? (
+                  filteredTasks.map((task, index) => {
+                    const dueLabel = getDueLabel(task.dueDate)
 
-                  return (
-                    <motion.div
-                      className={`task-card ${
-                        task.status === 'Completed' ? 'task-is-completed' : ''
-                      }`}
-                      key={task.id}
-                      layout
-                      variants={taskVariants}
-                      initial='hidden'
-                      animate='visible'
-                      exit='exit'
-                      transition={{
-                        delay: index * 0.05,
-                        layout: { duration: 0.3 }
-                      }}
-                      whileHover={{
-                        y: -6,
-                        transition: { duration: 0.22, ease: 'easeOut' }
-                      }}
-                    >
-                      <button
-                        type='button'
-                        className={`task-check-btn ${
-                          task.status === 'Completed' ? 'checked' : ''
+                    return (
+                      <motion.div
+                        className={`task-card ${
+                          task.status === 'Completed' ? 'task-is-completed' : ''
                         }`}
-                        onClick={() => toggleTaskStatus(task)}
-                        aria-label={
-                          task.status === 'Completed'
-                            ? 'Mark as pending'
-                            : 'Mark as completed'
-                        }
+                        key={task.id}
+                        layout
+                        variants={taskVariants}
+                        initial='hidden'
+                        animate='visible'
+                        exit='exit'
+                        transition={{
+                          delay: index * 0.05,
+                          layout: { duration: 0.3 }
+                        }}
+                        whileHover={{
+                          y: -6,
+                          transition: { duration: 0.22, ease: 'easeOut' }
+                        }}
                       >
-                        {task.status === 'Completed' ? (
-                          <CheckCircle2 size={23} />
-                        ) : (
-                          <Circle size={23} />
-                        )}
-                      </button>
-
-                      <div className='task-main-content'>
-                        <div className='task-title-row'>
-                          <h3>{task.title}</h3>
-
-                          <span
-                            className={`task-priority ${getPriorityClass(
-                              task.priority
-                            )}`}
-                          >
-                            <Flag size={12} />
-                            {task.priority}
-                          </span>
-                        </div>
-
-                        <div className='task-subject'>
-                          <BookOpen size={14} />
-                          {task.subject}
-                        </div>
-
-                        {task.description && (
-                          <p className='task-description'>{task.description}</p>
-                        )}
-
-                        <div className='task-meta'>
-                          <span className='task-due-date'>
-                            <CalendarDays size={14} />
-                            {formatDate(task.dueDate)}
-                          </span>
-
-                          <span
-                            className={`task-due-label ${dueLabel
-                              .toLowerCase()
-                              .replace(' ', '-')}`}
-                          >
-                            {dueLabel}
-                          </span>
-
-                          <span
-                            className={`task-status ${getStatusClass(
-                              task.status
-                            )}`}
-                          >
-                            {task.status}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className='task-card-actions'>
-                        <motion.button
+                        <button
                           type='button'
-                          className='task-edit-btn'
-                          onClick={() => openEditModal(task)}
-                          aria-label='Edit task'
-                          whileHover={{ y: -2, scale: 1.06 }}
-                          whileTap={{ scale: 0.94 }}
+                          className={`task-check-btn ${
+                            task.status === 'Completed' ? 'checked' : ''
+                          }`}
+                          onClick={() => toggleTaskStatus(task)}
+                          aria-label={
+                            task.status === 'Completed'
+                              ? 'Mark as pending'
+                              : 'Mark as completed'
+                          }
                         >
-                          <Pencil size={16} />
-                        </motion.button>
+                          {task.status === 'Completed' ? (
+                            <CheckCircle2 size={23} />
+                          ) : (
+                            <Circle size={23} />
+                          )}
+                        </button>
 
-                        <motion.button
-                          type='button'
-                          className='task-delete-btn'
-                          onClick={() => setDeleteTarget(task)}
-                          aria-label='Delete task'
-                          whileHover={{ y: -2, scale: 1.06 }}
-                          whileTap={{ scale: 0.94 }}
+                        <div className='task-main-content'>
+                          <div className='task-title-row'>
+                            <h3>{task.title}</h3>
+
+                            <span
+                              className={`task-priority ${getPriorityClass(
+                                task.priority
+                              )}`}
+                            >
+                              <Flag size={12} />
+                              {task.priority}
+                            </span>
+                          </div>
+
+                          <div className='task-subject'>
+                            <BookOpen size={14} />
+                            {task.subject}
+                          </div>
+
+                          {task.description && (
+                            <p className='task-description'>
+                              {task.description}
+                            </p>
+                          )}
+
+                          <div className='task-meta'>
+                            <span className='task-due-date'>
+                              <CalendarDays size={14} />
+                              {formatDate(task.dueDate)}
+                            </span>
+
+                            <span
+                              className={`task-due-label ${dueLabel
+                                .toLowerCase()
+                                .replace(' ', '-')}`}
+                            >
+                              {dueLabel}
+                            </span>
+
+                            <span
+                              className={`task-status ${getStatusClass(
+                                task.status
+                              )}`}
+                            >
+                              {task.status}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className='task-card-actions'>
+                          <motion.button
+                            type='button'
+                            className='task-edit-btn'
+                            onClick={() => openEditModal(task)}
+                            aria-label='Edit task'
+                            whileHover={{ y: -2, scale: 1.06 }}
+                            whileTap={{ scale: 0.94 }}
+                          >
+                            <Pencil size={16} />
+                          </motion.button>
+
+                          <motion.button
+                            type='button'
+                            className='task-delete-btn'
+                            onClick={() => setDeleteTarget(task)}
+                            aria-label='Delete task'
+                            whileHover={{ y: -2, scale: 1.06 }}
+                            whileTap={{ scale: 0.94 }}
+                          >
+                            <Trash2 size={16} />
+                          </motion.button>
+                        </div>
+                      </motion.div>
+                    )
+                  })
+                ) : (
+                  <motion.div
+                    className='tasks-empty'
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                  >
+                    <ClipboardList size={42} />
+                    <h3>No Tasks Found</h3>
+                    <p>
+                      {searchTerm ||
+                      priorityFilter !== 'All' ||
+                      statusFilter !== 'All'
+                        ? 'Try changing your search or filters.'
+                        : 'You have no tasks yet. Add your first task to get started.'}
+                    </p>
+
+                    {!searchTerm &&
+                      priorityFilter === 'All' &&
+                      statusFilter === 'All' && (
+                        <button
+                          className='tasks-add-btn'
+                          onClick={openAddModal}
                         >
-                          <Trash2 size={16} />
-                        </motion.button>
-                      </div>
-                    </motion.div>
-                  )
-                })
-              ) : (
-                <motion.div
-                  className='tasks-empty'
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                >
-                  <ClipboardList size={42} />
-                  <h3>No Tasks Found</h3>
-                  <p>
-                    {searchTerm ||
-                    priorityFilter !== 'All' ||
-                    statusFilter !== 'All'
-                      ? 'Try changing your search or filters.'
-                      : 'You have no tasks yet. Add your first task to get started.'}
-                  </p>
-
-                  {!searchTerm &&
-                    priorityFilter === 'All' &&
-                    statusFilter === 'All' && (
-                      <button className='tasks-add-btn' onClick={openAddModal}>
-                        <Plus size={17} />
-                        Add New Task
-                      </button>
-                    )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+                          <Plus size={17} />
+                          Add New Task
+                        </button>
+                      )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            )}
           </div>
         </main>
       </div>
@@ -647,6 +768,7 @@ const Tasks = () => {
                   className='tasks-modal-close'
                   onClick={closeFormModal}
                   aria-label='Close modal'
+                  disabled={isSubmitting}
                 >
                   <X size={20} />
                 </button>
@@ -742,12 +864,21 @@ const Tasks = () => {
                     type='button'
                     className='tasks-cancel-btn'
                     onClick={closeFormModal}
+                    disabled={isSubmitting}
                   >
                     Cancel
                   </button>
 
-                  <button type='submit' className='tasks-submit-btn'>
-                    {editingId ? 'Save Changes' : 'Create Task'}
+                  <button
+                    type='submit'
+                    className='tasks-submit-btn'
+                    disabled={isSubmitting}
+                  >
+                    {isSubmitting
+                      ? 'Please Wait...'
+                      : editingId
+                      ? 'Save Changes'
+                      : 'Create Task'}
                   </button>
                 </div>
               </form>
@@ -765,7 +896,9 @@ const Tasks = () => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onMouseDown={e => {
-              if (e.target === e.currentTarget) setDeleteTarget(null)
+              if (e.target === e.currentTarget && !isDeleting) {
+                setDeleteTarget(null)
+              }
             }}
           >
             <motion.div
@@ -790,13 +923,18 @@ const Tasks = () => {
                 <button
                   className='tasks-cancel-btn'
                   onClick={() => setDeleteTarget(null)}
+                  disabled={isDeleting}
                 >
                   Cancel
                 </button>
 
-                <button className='tasks-danger-btn' onClick={handleDeleteTask}>
+                <button
+                  className='tasks-danger-btn'
+                  onClick={handleDeleteTask}
+                  disabled={isDeleting}
+                >
                   <Trash2 size={16} />
-                  Delete Task
+                  {isDeleting ? 'Deleting...' : 'Delete Task'}
                 </button>
               </div>
             </motion.div>

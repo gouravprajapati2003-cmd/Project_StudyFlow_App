@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useTheme } from '../../context/ThemeContext'
 import {
@@ -17,15 +17,14 @@ import {
   Coffee,
   Moon,
   BriefcaseBusiness,
-  Sparkles
+  Sparkles,
+  RefreshCw
 } from 'lucide-react'
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
+import API from '../../services/api'
 import '../../styles/Analytics.css'
-
-const SCHEDULE_KEY = 'studyflow_personal_schedule'
-const ROUTINE_KEY = 'studyflow_daily_routine'
 
 const getLocalDate = (date = new Date()) => {
   const year = date.getFullYear()
@@ -41,9 +40,7 @@ const parseDate = value => {
     return new Date(value.getFullYear(), value.getMonth(), value.getDate())
   }
 
-  const text = String(value).slice(0, 10)
-  const parts = text.split('-')
-
+  const parts = String(value).slice(0, 10).split('-')
   if (parts.length !== 3) return null
 
   const date = new Date(
@@ -72,13 +69,30 @@ const getWeekDates = date => {
   })
 }
 
-const readStorage = key => {
-  try {
-    const data = JSON.parse(localStorage.getItem(key) || '[]')
-    return Array.isArray(data) ? data : []
-  } catch {
-    return []
+// Supports common API response formats.
+const extractArray = response => {
+  const body = response?.data
+
+  if (Array.isArray(body)) return body
+
+  const possibleKeys = [
+    'data',
+    'schedule',
+    'schedules',
+    'routines',
+    'dailyRoutines',
+    'items'
+  ]
+
+  for (const key of possibleKeys) {
+    if (Array.isArray(body?.[key])) return body[key]
   }
+
+  for (const key of possibleKeys) {
+    if (Array.isArray(body?.data?.[key])) return body.data[key]
+  }
+
+  return []
 }
 
 const getDuration = item => {
@@ -95,7 +109,6 @@ const getDuration = item => {
   }
 
   const difference = toMinutes(end) - toMinutes(start)
-
   return difference > 0 ? difference / 60 : 0
 }
 
@@ -123,6 +136,33 @@ const getRepeatDays = item =>
 
 const occursOnDate = (item, date) => {
   const dateKey = getLocalDate(date)
+
+  // Daily Routine uses selected weekday numbers (Sunday = 0).
+  if (item.source === 'routine') {
+    const days = getRepeatDays(item)
+
+    if (!Array.isArray(days) || !days.length) return false
+
+    return days.some(day => {
+      const value = String(day).toLowerCase()
+      const dayNames = [
+        'sunday',
+        'monday',
+        'tuesday',
+        'wednesday',
+        'thursday',
+        'friday',
+        'saturday'
+      ]
+
+      return (
+        Number(day) === date.getDay() ||
+        value === dayNames[date.getDay()] ||
+        value.slice(0, 3) === dayNames[date.getDay()].slice(0, 3)
+      )
+    })
+  }
+
   const itemDate = parseDate(getDateValue(item))
   const repeat = String(item.repeat || item.repeatType || 'Once').toLowerCase()
 
@@ -144,6 +184,7 @@ const occursOnDate = (item, date) => {
 
       return days.some(day => {
         const value = String(day).toLowerCase()
+
         return (
           value === dayNames[date.getDay()] ||
           value.slice(0, 3) === dayNames[date.getDay()].slice(0, 3) ||
@@ -155,7 +196,7 @@ const occursOnDate = (item, date) => {
     return itemDate ? itemDate.getDay() === date.getDay() : false
   }
 
-  return getDateValue(item) === dateKey
+  return getDateValue(item).slice(0, 10) === dateKey
 }
 
 const isCompleted = (item, date) => {
@@ -174,15 +215,8 @@ const isCompleted = (item, date) => {
     return true
   }
 
-  if (item.completed === true || item.isCompleted === true) {
-    return true
-  }
-
-  return false
+  return item.completed === true || item.isCompleted === true
 }
-
-const getActivityName = item =>
-  item.title || item.activity || item.name || 'Untitled activity'
 
 const getHoursLabel = hours => {
   if (!hours) return '0 min'
@@ -205,10 +239,39 @@ const Analytics = () => {
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [weekOffset, setWeekOffset] = useState(0)
-  const [activeTab, setActiveTab] = useState('weekly')
 
-  const schedule = useMemo(() => readStorage(SCHEDULE_KEY), [])
-  const routines = useMemo(() => readStorage(ROUTINE_KEY), [])
+  const [schedule, setSchedule] = useState([])
+  const [routines, setRoutines] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+
+  const fetchAnalyticsData = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+
+    try {
+      const [scheduleResponse, routineResponse] = await Promise.all([
+        API.get('/schedule'),
+        API.get('/daily-routines')
+      ])
+
+      setSchedule(extractArray(scheduleResponse))
+      setRoutines(extractArray(routineResponse))
+    } catch (error) {
+      console.error('Analytics data loading error:', error)
+
+      setLoadError(
+        error.response?.data?.message ||
+          'Unable to load your analytics data. Please try again.'
+      )
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchAnalyticsData()
+  }, [fetchAnalyticsData])
 
   const weekDates = useMemo(() => {
     const current = new Date()
@@ -238,19 +301,13 @@ const Analytics = () => {
         isCompleted(item, date)
       ).length
 
-      const completedStudy = studyActivities.filter(item =>
-        isCompleted(item, date)
-      ).length
-
       return {
         date,
         key: getLocalDate(date),
         day: date.toLocaleDateString('en-US', { weekday: 'short' }),
-        dateNumber: date.getDate(),
         studyHours,
         totalActivities: activities.length,
         completed,
-        completedStudy,
         completionRate: activities.length
           ? Math.round((completed / activities.length) * 100)
           : 0
@@ -298,30 +355,27 @@ const Analytics = () => {
       })
       .filter(item => item.hours > 0)
 
-    const today = new Date()
-    const todayKey = getLocalDate(today)
+    const todayKey = getLocalDate(new Date())
     const todayData = dailyData.find(day => day.key === todayKey)
 
-    const previousWeekStudyHours = (() => {
-      const previousDates = getWeekDates(
-        new Date(
-          weekDates[0].getFullYear(),
-          weekDates[0].getMonth(),
-          weekDates[0].getDate() - 7
-        )
+    const previousDates = getWeekDates(
+      new Date(
+        weekDates[0].getFullYear(),
+        weekDates[0].getMonth(),
+        weekDates[0].getDate() - 7
       )
+    )
 
-      return previousDates.reduce((total, date) => {
-        return (
-          total +
-          allItems
-            .filter(
-              item => occursOnDate(item, date) && getCategory(item) === 'Study'
-            )
-            .reduce((sum, item) => sum + getDuration(item), 0)
-        )
-      }, 0)
-    })()
+    const previousWeekStudyHours = previousDates.reduce((total, date) => {
+      return (
+        total +
+        allItems
+          .filter(
+            item => occursOnDate(item, date) && getCategory(item) === 'Study'
+          )
+          .reduce((sum, item) => sum + getDuration(item), 0)
+      )
+    }, 0)
 
     const weeklyChange =
       previousWeekStudyHours > 0
@@ -360,6 +414,7 @@ const Analytics = () => {
   })}`
 
   const isCurrentWeek = weekOffset === 0
+  const todayData = analytics.todayData
 
   return (
     <div
@@ -389,7 +444,9 @@ const Analytics = () => {
               <span className='analytics-eyebrow'>
                 <Sparkles size={15} /> YOUR LEARNING INSIGHTS
               </span>
+
               <h1>Study Analytics</h1>
+
               <p>
                 Understand your habits, track your progress and stay consistent.
               </p>
@@ -402,7 +459,9 @@ const Analytics = () => {
               >
                 <ChevronLeft size={19} />
               </button>
+
               <span>{weekLabel}</span>
+
               <button
                 onClick={() => setWeekOffset(value => value + 1)}
                 aria-label='Next week'
@@ -413,317 +472,366 @@ const Analytics = () => {
             </div>
           </motion.div>
 
-          <section className='analytics-stats-grid'>
-            <motion.div className='analytics-stat-card' whileHover={{ y: -5 }}>
-              <div className='analytics-stat-icon coral'>
-                <Clock3 size={22} />
-              </div>
-              <span>Total study time</span>
-              <h2>{getHoursLabel(analytics.totalStudyHours)}</h2>
-              <small>This week's study hours</small>
-            </motion.div>
-
-            <motion.div className='analytics-stat-card' whileHover={{ y: -5 }}>
-              <div className='analytics-stat-icon teal'>
-                <CheckCircle2 size={22} />
-              </div>
-              <span>Activities completed</span>
-              <h2>
-                {analytics.completedActivities}
-                <small> / {analytics.totalActivities}</small>
-              </h2>
-              <small>Based on your planner</small>
-            </motion.div>
-
-            <motion.div className='analytics-stat-card' whileHover={{ y: -5 }}>
-              <div className='analytics-stat-icon purple'>
-                <Target size={22} />
-              </div>
-              <span>Completion rate</span>
-              <h2>{analytics.completionRate}%</h2>
-              <small>Weekly activity completion</small>
-            </motion.div>
-
-            <motion.div className='analytics-stat-card' whileHover={{ y: -5 }}>
-              <div className='analytics-stat-icon gold'>
-                <Flame size={22} />
-              </div>
-              <span>Most productive day</span>
-              <h2>
-                {analytics.productiveDay?.studyHours > 0
-                  ? analytics.productiveDay.day
-                  : '—'}
-              </h2>
-              <small>
-                {analytics.productiveDay?.studyHours > 0
-                  ? getHoursLabel(analytics.productiveDay.studyHours) +
-                    ' studied'
-                  : 'No study sessions recorded'}
-              </small>
-            </motion.div>
-          </section>
-
-          <section className='analytics-main-grid'>
-            <motion.div
-              className='analytics-panel weekly-chart-panel'
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-            >
-              <div className='analytics-panel-heading'>
-                <div>
-                  <h3>Weekly Study Hours</h3>
-                  <p>Your study activity from Monday to Sunday</p>
-                </div>
-                <div className='analytics-panel-icon'>
-                  <BarChart3 size={21} />
-                </div>
-              </div>
-
-              <div className='weekly-chart'>
-                <div className='chart-y-axis'>
-                  {[
-                    maxStudyHours,
-                    maxStudyHours * 0.75,
-                    maxStudyHours * 0.5,
-                    maxStudyHours * 0.25,
-                    0
-                  ].map((value, index) => (
-                    <span key={index}>{value.toFixed(1)}h</span>
-                  ))}
-                </div>
-
-                <div className='chart-bars-area'>
-                  <div className='chart-grid-lines'>
-                    {[0, 1, 2, 3, 4].map(line => (
-                      <span key={line} />
-                    ))}
-                  </div>
-
-                  <div className='chart-bars'>
-                    {analytics.dailyData.map((day, index) => (
-                      <div className='chart-bar-column' key={day.key}>
-                        <div className='chart-bar-value'>
-                          {day.studyHours > 0
-                            ? `${Number(day.studyHours.toFixed(1))}h`
-                            : ''}
-                        </div>
-                        <div className='chart-bar-track'>
-                          <motion.div
-                            className={`chart-bar ${
-                              day.key === getLocalDate(new Date())
-                                ? 'today-bar'
-                                : ''
-                            }`}
-                            initial={{ height: 0 }}
-                            animate={{
-                              height: `${
-                                (day.studyHours / maxStudyHours) * 100
-                              }%`
-                            }}
-                            transition={{ duration: 0.7, delay: index * 0.07 }}
-                          />
-                        </div>
-                        <span className='chart-day-label'>{day.day}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className='chart-footer'>
-                <span>
-                  <i /> Study hours
-                </span>
-                <strong>
-                  {getHoursLabel(analytics.totalStudyHours)} total
-                </strong>
-              </div>
-            </motion.div>
-
-            <motion.div
-              className='analytics-panel performance-panel'
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 }}
-            >
-              <div className='analytics-panel-heading'>
-                <div>
-                  <h3>Daily Performance</h3>
-                  <p>Completed activities each day</p>
-                </div>
-                <Activity size={21} className='panel-heading-icon' />
-              </div>
-
-              <div className='performance-list'>
-                {analytics.dailyData.map(day => (
-                  <div className='performance-row' key={day.key}>
-                    <span className='performance-day'>{day.day}</span>
-                    <div className='performance-track'>
-                      <div
-                        className='performance-fill'
-                        style={{ width: `${day.completionRate}%` }}
-                      />
-                    </div>
-                    <strong>{day.completionRate}%</strong>
-                  </div>
-                ))}
-              </div>
-
-              <div className='performance-summary'>
-                <div>
-                  <strong>{analytics.completionRate}%</strong>
-                  <span>Weekly average</span>
-                </div>
-                <div className='performance-summary-icon'>
-                  <TrendingUp size={23} />
-                </div>
-              </div>
-            </motion.div>
-          </section>
-
-          <section className='analytics-bottom-grid'>
-            <motion.div
-              className='analytics-panel category-panel'
-              whileHover={{ y: -3 }}
-            >
-              <div className='analytics-panel-heading'>
-                <div>
-                  <h3>Activity Breakdown</h3>
-                  <p>How you spend your planned time</p>
-                </div>
-                <CalendarDays size={21} className='panel-heading-icon' />
-              </div>
-
-              {analytics.categoryTotals.length ? (
-                <div className='category-list'>
-                  {analytics.categoryTotals.map(item => {
-                    const Icon = item.icon
-                    const totalHours = analytics.categoryTotals.reduce(
-                      (total, category) => total + category.hours,
-                      0
-                    )
-                    const percentage = totalHours
-                      ? Math.round((item.hours / totalHours) * 100)
-                      : 0
-
-                    return (
-                      <div className='category-item' key={item.category}>
-                        <div
-                          className='category-icon'
-                          style={{
-                            color: item.color,
-                            background: `${item.color}18`
-                          }}
-                        >
-                          <Icon size={18} />
-                        </div>
-                        <div className='category-info'>
-                          <div className='category-title-row'>
-                            <strong>{item.category}</strong>
-                            <span>{getHoursLabel(item.hours)}</span>
-                          </div>
-                          <div className='category-track'>
-                            <div
-                              style={{
-                                width: `${percentage}%`,
-                                background: item.color
-                              }}
-                            />
-                          </div>
-                        </div>
-                        <small>{percentage}%</small>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div className='analytics-empty-state'>
-                  <BookOpen size={30} />
-                  <strong>No activity data yet</strong>
-                  <p>
-                    Add activities to your Schedule or Daily Routine to see your
-                    breakdown.
-                  </p>
-                </div>
-              )}
-            </motion.div>
-
-            <motion.div
-              className='analytics-panel today-panel'
-              whileHover={{ y: -3 }}
-            >
-              <div className='analytics-panel-heading'>
-                <div>
-                  <h3>Today's Overview</h3>
-                  <p>Your progress for today</p>
-                </div>
-                <CalendarDays size={21} className='panel-heading-icon' />
-              </div>
-
-              <div className='today-date'>
-                {new Date().toLocaleDateString('en-US', {
-                  weekday: 'long',
-                  month: 'long',
-                  day: 'numeric'
-                })}
-              </div>
-
-              <div className='today-progress'>
-                <div
-                  className='today-progress-circle'
-                  style={{
-                    '--progress':
-                      ((analytics.todayData?.completionRate || 0) / 100) * 360
-                  }}
+          {loading ? (
+            <div className='analytics-empty-state'>
+              <RefreshCw size={30} className='analytics-loading-icon' />
+              <strong>Loading your analytics...</strong>
+              <p>Fetching your schedule and daily routine data.</p>
+            </div>
+          ) : loadError ? (
+            <div className='analytics-empty-state'>
+              <Activity size={30} />
+              <strong>Analytics data unavailable</strong>
+              <p>{loadError}</p>
+              <button
+                className='analytics-retry-button'
+                onClick={fetchAnalyticsData}
+              >
+                <RefreshCw size={15} />
+                Try again
+              </button>
+            </div>
+          ) : (
+            <>
+              <section className='analytics-stats-grid'>
+                <motion.div
+                  className='analytics-stat-card'
+                  whileHover={{ y: -5 }}
                 >
-                  <div>
-                    <strong>{analytics.todayData?.completionRate || 0}%</strong>
-                    <span>Complete</span>
+                  <div className='analytics-stat-icon coral'>
+                    <Clock3 size={22} />
                   </div>
-                </div>
-                <div className='today-progress-details'>
-                  <div>
-                    <CheckCircle2 size={17} />
-                    <span>Completed</span>
-                    <strong>{analytics.todayData?.completed || 0}</strong>
+                  <span>Total study time</span>
+                  <h2>{getHoursLabel(analytics.totalStudyHours)}</h2>
+                  <small>This week's study hours</small>
+                </motion.div>
+
+                <motion.div
+                  className='analytics-stat-card'
+                  whileHover={{ y: -5 }}
+                >
+                  <div className='analytics-stat-icon teal'>
+                    <CheckCircle2 size={22} />
                   </div>
-                  <div>
-                    <CalendarDays size={17} />
-                    <span>Planned</span>
-                    <strong>{analytics.todayData?.totalActivities || 0}</strong>
+                  <span>Activities completed</span>
+                  <h2>
+                    {analytics.completedActivities}
+                    <small> / {analytics.totalActivities}</small>
+                  </h2>
+                  <small>Based on your planner</small>
+                </motion.div>
+
+                <motion.div
+                  className='analytics-stat-card'
+                  whileHover={{ y: -5 }}
+                >
+                  <div className='analytics-stat-icon purple'>
+                    <Target size={22} />
                   </div>
-                  <div>
-                    <Clock3 size={17} />
-                    <span>Study time</span>
+                  <span>Completion rate</span>
+                  <h2>{analytics.completionRate}%</h2>
+                  <small>Weekly activity completion</small>
+                </motion.div>
+
+                <motion.div
+                  className='analytics-stat-card'
+                  whileHover={{ y: -5 }}
+                >
+                  <div className='analytics-stat-icon gold'>
+                    <Flame size={22} />
+                  </div>
+                  <span>Most productive day</span>
+                  <h2>
+                    {analytics.productiveDay?.studyHours > 0
+                      ? analytics.productiveDay.day
+                      : '—'}
+                  </h2>
+                  <small>
+                    {analytics.productiveDay?.studyHours > 0
+                      ? `${getHoursLabel(
+                          analytics.productiveDay.studyHours
+                        )} studied`
+                      : 'No study sessions recorded'}
+                  </small>
+                </motion.div>
+              </section>
+
+              <section className='analytics-main-grid'>
+                <motion.div
+                  className='analytics-panel weekly-chart-panel'
+                  initial={{ opacity: 0, y: 15 }}
+                  animate={{ opacity: 1, y: 0 }}
+                >
+                  <div className='analytics-panel-heading'>
+                    <div>
+                      <h3>Weekly Study Hours</h3>
+                      <p>Your study activity from Monday to Sunday</p>
+                    </div>
+                    <div className='analytics-panel-icon'>
+                      <BarChart3 size={21} />
+                    </div>
+                  </div>
+
+                  <div className='weekly-chart'>
+                    <div className='chart-y-axis'>
+                      {[
+                        maxStudyHours,
+                        maxStudyHours * 0.75,
+                        maxStudyHours * 0.5,
+                        maxStudyHours * 0.25,
+                        0
+                      ].map((value, index) => (
+                        <span key={index}>{value.toFixed(1)}h</span>
+                      ))}
+                    </div>
+
+                    <div className='chart-bars-area'>
+                      <div className='chart-grid-lines'>
+                        {[0, 1, 2, 3, 4].map(line => (
+                          <span key={line} />
+                        ))}
+                      </div>
+
+                      <div className='chart-bars'>
+                        {analytics.dailyData.map((day, index) => (
+                          <div className='chart-bar-column' key={day.key}>
+                            <div className='chart-bar-value'>
+                              {day.studyHours > 0
+                                ? `${Number(day.studyHours.toFixed(1))}h`
+                                : ''}
+                            </div>
+
+                            <div className='chart-bar-track'>
+                              <motion.div
+                                className={`chart-bar ${
+                                  day.key === getLocalDate(new Date())
+                                    ? 'today-bar'
+                                    : ''
+                                }`}
+                                initial={{ height: 0 }}
+                                animate={{
+                                  height: `${
+                                    (day.studyHours / maxStudyHours) * 100
+                                  }%`
+                                }}
+                                transition={{
+                                  duration: 0.7,
+                                  delay: index * 0.07
+                                }}
+                              />
+                            </div>
+
+                            <span className='chart-day-label'>{day.day}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className='chart-footer'>
+                    <span>
+                      <i /> Study hours
+                    </span>
                     <strong>
-                      {getHoursLabel(analytics.todayData?.studyHours || 0)}
+                      {getHoursLabel(analytics.totalStudyHours)} total
                     </strong>
                   </div>
-                </div>
-              </div>
+                </motion.div>
 
-              <div className='today-motivation'>
-                <Sparkles size={17} />
+                <motion.div
+                  className='analytics-panel performance-panel'
+                  initial={{ opacity: 0, y: 15 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.1 }}
+                >
+                  <div className='analytics-panel-heading'>
+                    <div>
+                      <h3>Daily Performance</h3>
+                      <p>Completed activities each day</p>
+                    </div>
+                    <Activity size={21} className='panel-heading-icon' />
+                  </div>
+
+                  <div className='performance-list'>
+                    {analytics.dailyData.map(day => (
+                      <div className='performance-row' key={day.key}>
+                        <span className='performance-day'>{day.day}</span>
+                        <div className='performance-track'>
+                          <div
+                            className='performance-fill'
+                            style={{ width: `${day.completionRate}%` }}
+                          />
+                        </div>
+                        <strong>{day.completionRate}%</strong>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className='performance-summary'>
+                    <div>
+                      <strong>{analytics.completionRate}%</strong>
+                      <span>Weekly average</span>
+                    </div>
+                    <div className='performance-summary-icon'>
+                      <TrendingUp size={23} />
+                    </div>
+                  </div>
+                </motion.div>
+              </section>
+
+              <section className='analytics-bottom-grid'>
+                <motion.div
+                  className='analytics-panel category-panel'
+                  whileHover={{ y: -3 }}
+                >
+                  <div className='analytics-panel-heading'>
+                    <div>
+                      <h3>Activity Breakdown</h3>
+                      <p>How you spend your planned time</p>
+                    </div>
+                    <CalendarDays size={21} className='panel-heading-icon' />
+                  </div>
+
+                  {analytics.categoryTotals.length ? (
+                    <div className='category-list'>
+                      {analytics.categoryTotals.map(item => {
+                        const Icon = item.icon
+
+                        const totalHours = analytics.categoryTotals.reduce(
+                          (total, category) => total + category.hours,
+                          0
+                        )
+
+                        const percentage = totalHours
+                          ? Math.round((item.hours / totalHours) * 100)
+                          : 0
+
+                        return (
+                          <div className='category-item' key={item.category}>
+                            <div
+                              className='category-icon'
+                              style={{
+                                color: item.color,
+                                background: `${item.color}18`
+                              }}
+                            >
+                              <Icon size={18} />
+                            </div>
+
+                            <div className='category-info'>
+                              <div className='category-title-row'>
+                                <strong>{item.category}</strong>
+                                <span>{getHoursLabel(item.hours)}</span>
+                              </div>
+
+                              <div className='category-track'>
+                                <div
+                                  style={{
+                                    width: `${percentage}%`,
+                                    background: item.color
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <small>{percentage}%</small>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className='analytics-empty-state'>
+                      <BookOpen size={30} />
+                      <strong>No activity data yet</strong>
+                      <p>
+                        Add activities to your Schedule or Daily Routine to see
+                        your breakdown.
+                      </p>
+                    </div>
+                  )}
+                </motion.div>
+
+                <motion.div
+                  className='analytics-panel today-panel'
+                  whileHover={{ y: -3 }}
+                >
+                  <div className='analytics-panel-heading'>
+                    <div>
+                      <h3>Today's Overview</h3>
+                      <p>Your progress for today</p>
+                    </div>
+                    <CalendarDays size={21} className='panel-heading-icon' />
+                  </div>
+
+                  <div className='today-date'>
+                    {new Date().toLocaleDateString('en-US', {
+                      weekday: 'long',
+                      month: 'long',
+                      day: 'numeric'
+                    })}
+                  </div>
+
+                  <div className='today-progress'>
+                    <div
+                      className='today-progress-circle'
+                      style={{
+                        '--progress':
+                          ((todayData?.completionRate || 0) / 100) * 360
+                      }}
+                    >
+                      <div>
+                        <strong>{todayData?.completionRate || 0}%</strong>
+                        <span>Complete</span>
+                      </div>
+                    </div>
+
+                    <div className='today-progress-details'>
+                      <div>
+                        <CheckCircle2 size={17} />
+                        <span>Completed</span>
+                        <strong>{todayData?.completed || 0}</strong>
+                      </div>
+
+                      <div>
+                        <CalendarDays size={17} />
+                        <span>Planned</span>
+                        <strong>{todayData?.totalActivities || 0}</strong>
+                      </div>
+
+                      <div>
+                        <Clock3 size={17} />
+                        <span>Study time</span>
+                        <strong>
+                          {getHoursLabel(todayData?.studyHours || 0)}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className='today-motivation'>
+                    <Sparkles size={17} />
+                    <span>
+                      {todayData?.completionRate === 100 &&
+                      todayData?.totalActivities > 0
+                        ? 'Amazing! You completed all your planned activities.'
+                        : todayData?.completed > 0
+                        ? 'Great progress! Keep moving towards your goals.'
+                        : 'Every small session counts. Start with one activity today!'}
+                    </span>
+                  </div>
+                </motion.div>
+              </section>
+
+              <div className='analytics-note'>
+                <Activity size={17} />
                 <span>
-                  {analytics.todayData?.completionRate === 100 &&
-                  analytics.todayData?.totalActivities > 0
-                    ? 'Amazing! You completed all your planned activities.'
-                    : analytics.todayData?.completed > 0
-                    ? 'Great progress! Keep moving towards your goals.'
-                    : 'Every small session counts. Start with one activity today!'}
+                  Analytics is calculated from your saved Schedule and Daily
+                  Routine data fetched securely from your account. Study hours
+                  are calculated using activity start and end times.
                 </span>
               </div>
-            </motion.div>
-          </section>
-
-          <div className='analytics-note'>
-            <Activity size={17} />
-            <span>
-              Analytics is calculated from your saved Schedule and Daily Routine
-              activities. Study hours are calculated using activity start and
-              end times.
-            </span>
-          </div>
+            </>
+          )}
         </main>
       </div>
     </div>

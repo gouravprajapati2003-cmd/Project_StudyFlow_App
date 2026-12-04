@@ -897,3 +897,45 @@
 .analytics-layout .today-progress-circle {
   transition: background-color .25s ease, color .25s ease;
 }
+
+
+/* =========================================
+   ANALYTICS API LOADING & ERROR STATES
+========================================= */
+
+.analytics-loading-icon {
+  animation: analytics-spin 1s linear infinite;
+}
+
+@keyframes analytics-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.analytics-retry-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  margin-top: 8px;
+  border: none;
+  border-radius: 10px;
+  background: var(--teal, #168F83);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .2s ease, opacity .2s ease;
+}
+
+.analytics-retry-button:hover {
+  transform: translateY(-2px);
+  opacity: .9;
+}
+
+[data-theme='dark'] .analytics-retry-button {
+  background: #69DDC9;
+  color: #151923;
+}

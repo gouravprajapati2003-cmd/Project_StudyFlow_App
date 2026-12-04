@@ -1785,3 +1785,157 @@
 .daily-routine-layout .routine-section-kicker {
   color: var(--teal);
 }
+
+/* =========================================
+   SELECTED DAYS - ADD / EDIT ROUTINE
+========================================= */
+
+.routine-day-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.routine-day-picker button {
+  min-width: 48px;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-color, #EDDFD8);
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+}
+
+.routine-day-picker button:hover {
+  border-color: var(--primary, #E97860);
+  transform: translateY(-2px);
+}
+
+.routine-day-picker button.selected {
+  background: var(--primary, #E97860);
+  color: #FFFFFF;
+  border-color: var(--primary, #E97860);
+  box-shadow: 0 5px 14px rgba(233, 120, 96, 0.25);
+}
+
+/* Selected days helper text */
+
+.routine-selected-days-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 11px;
+  color: var(--text-secondary, #77717B);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.routine-selected-days-feedback svg {
+  flex-shrink: 0;
+  color: var(--secondary, #168F83);
+}
+
+.routine-selected-days-feedback strong {
+  color: var(--primary, #E97860);
+  font-weight: 700;
+}
+
+/* =========================================
+   ROUTINE CARD - REPEAT DAYS
+========================================= */
+
+.routine-card-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 11px;
+}
+
+.routine-card-days-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary, #77717B);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.routine-card-days-label svg {
+  color: var(--secondary, #168F83);
+}
+
+.routine-card-day-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.routine-card-day-chip {
+  min-width: 34px;
+  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(22, 143, 131, 0.2);
+  border-radius: 6px;
+  background: rgba(22, 143, 131, 0.08);
+  color: var(--secondary, #168F83);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+/* =========================================
+   DARK THEME
+========================================= */
+
+[data-theme='dark'] .routine-day-picker button:not(.selected) {
+  background: var(--card-bg, #202634);
+  color: var(--text-primary, #F8F4F1);
+  border-color: var(--border-color, #465064);
+}
+
+[data-theme='dark'] .routine-card-day-chip {
+  background: rgba(105, 221, 201, 0.1);
+  border-color: rgba(105, 221, 201, 0.22);
+  color: var(--secondary, #69DDC9);
+}
+
+/* =========================================
+   RESPONSIVE
+========================================= */
+
+@media (max-width: 576px) {
+  .routine-day-picker {
+    gap: 7px;
+  }
+
+  .routine-day-picker button {
+    min-width: 42px;
+    min-height: 40px;
+    padding: 8px 9px;
+    font-size: 12px;
+  }
+
+  .routine-card-days {
+    gap: 6px;
+  }
+
+  .routine-card-day-chip {
+    min-width: 30px;
+    padding: 4px 6px;
+    font-size: 9px;
+  }
+
+  .routine-selected-days-feedback {
+    font-size: 11px;
+  }
+}

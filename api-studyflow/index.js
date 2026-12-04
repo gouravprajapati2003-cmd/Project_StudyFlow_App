@@ -10,6 +10,11 @@ const rateLimit = require('express-rate-limit')
 const connectDB = require('./config/db')
 const authRoutes = require('./routes/authRoutes')
 const passwordResetRoutes = require('./routes/passwordResetRoutes')
+const subjectRoutes = require('./routes/subjectRoutes')
+const taskRoutes = require ('./routes/taskRoutes.js')
+const scheduleRoutes = require('./routes/scheduleRoutes')
+const dailyRoutineRoutes = require('./routes/dailyRoutineRoutes')
+const dashboardRoutes = require('./routes/dashboardRoutes')
 
 const app = express()
 
@@ -59,6 +64,11 @@ app.use(
 // Routes
 app.use('/api/auth', authRoutes)
 app.use('/api/auth', passwordResetRoutes)
+app.use('/api/subjects', subjectRoutes)
+app.use('/api/tasks', taskRoutes)
+app.use('/api/schedule', scheduleRoutes)
+app.use('/api/daily-routines', dailyRoutineRoutes)
+app.use('/api/dashboard', dashboardRoutes)
 
 // Health Check
 app.get('/api/health', (req, res) => {
