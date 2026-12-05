@@ -109,40 +109,22 @@ const DashboardNavbar = ({ openSidebar }) => {
   useEffect(() => {
     refreshNotifications()
 
-    const handleRefresh = () => {
+    const handleFocus = () => {
       refreshNotifications()
     }
 
-    window.addEventListener('focus', handleRefresh)
-    window.addEventListener('storage', handleRefresh)
+    const handleStorage = event => {
+      if (event.key === 'studyflow_notification_state') {
+        setNotificationState(readNotificationState())
+      }
+    }
 
-    window.addEventListener('studyflow-notifications-updated', handleRefresh)
-
-    window.addEventListener('studyflow:refresh-notifications', handleRefresh)
-
-    window.addEventListener(
-      'studyflow:notification-state-updated',
-      handleRefresh
-    )
+    window.addEventListener('focus', handleFocus)
+    window.addEventListener('storage', handleStorage)
 
     return () => {
-      window.removeEventListener('focus', handleRefresh)
-      window.removeEventListener('storage', handleRefresh)
-
-      window.removeEventListener(
-        'studyflow-notifications-updated',
-        handleRefresh
-      )
-
-      window.removeEventListener(
-        'studyflow:refresh-notifications',
-        handleRefresh
-      )
-
-      window.removeEventListener(
-        'studyflow:notification-state-updated',
-        handleRefresh
-      )
+      window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('storage', handleStorage)
     }
   }, [refreshNotifications])
 
@@ -173,10 +155,6 @@ const DashboardNavbar = ({ openSidebar }) => {
   // =========================================
 
   const toggleDropdown = name => {
-    if (name === 'notifications') {
-      refreshNotifications()
-    }
-
     setOpenDropdown(current => (current === name ? null : name))
   }
 
@@ -198,7 +176,7 @@ const DashboardNavbar = ({ openSidebar }) => {
 
     setNotificationState(nextState)
 
-    // Update existing UI immediately
+    // Update notification UI immediately without API calls.
     setNotifications(previous =>
       previous
         .filter(item => !nextState.deletedIds.includes(item.id))
@@ -208,10 +186,8 @@ const DashboardNavbar = ({ openSidebar }) => {
         }))
     )
 
-    // Notify other components
-    window.dispatchEvent(new Event('studyflow-notifications-updated'))
-
-    window.dispatchEvent(new Event('studyflow:notification-state-updated'))
+    // Do not dispatch refresh events here.
+    // Saving read/delete state does not require backend fetching.
   }
 
   // =========================================

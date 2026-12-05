@@ -18,32 +18,32 @@ import {
 
 const StudyWorkspace = () => {
   const sceneRef = useRef()
+  const elapsedTime = useRef(0)
 
-  useFrame(state => {
+  // Use R3F delta instead of state.clock.elapsedTime
+  useFrame((_, delta) => {
+    elapsedTime.current += delta
+
     if (sceneRef.current) {
-      sceneRef.current.rotation.y =
-        Math.sin(state.clock.elapsedTime * 0.25) * 0.035
+      sceneRef.current.rotation.y = Math.sin(elapsedTime.current * 0.25) * 0.035
     }
   })
 
   return (
     <group ref={sceneRef}>
       {/* DESK TOP */}
-
       <mesh position={[0, -1.15, 0]} castShadow receiveShadow>
         <boxGeometry args={[5.2, 0.18, 2.5]} />
         <meshStandardMaterial color='#F3C8B8' roughness={0.48} />
       </mesh>
 
       {/* DESK FRONT EDGE */}
-
       <mesh position={[0, -1.24, 1.23]}>
         <boxGeometry args={[5.2, 0.08, 0.08]} />
         <meshStandardMaterial color='#E97860' />
       </mesh>
 
       {/* DESK LEGS */}
-
       {[-2.15, 2.15].map(x => (
         <mesh key={x} position={[x, -2.05, 0]}>
           <boxGeometry args={[0.14, 1.65, 0.14]} />
@@ -52,7 +52,6 @@ const StudyWorkspace = () => {
       ))}
 
       {/* MONITOR BODY */}
-
       <group position={[-0.25, -0.05, -0.65]}>
         <mesh castShadow>
           <boxGeometry args={[2.35, 1.65, 0.13]} />
@@ -64,7 +63,6 @@ const StudyWorkspace = () => {
         </mesh>
 
         {/* SCREEN */}
-
         <mesh position={[0, 0, 0.075]}>
           <boxGeometry args={[2.18, 1.47, 0.015]} />
           <meshStandardMaterial
@@ -75,21 +73,18 @@ const StudyWorkspace = () => {
         </mesh>
 
         {/* SCREEN UI HEADER */}
-
         <mesh position={[0, 0.57, 0.09]}>
           <boxGeometry args={[1.95, 0.12, 0.01]} />
           <meshBasicMaterial color='#E97860' />
         </mesh>
 
         {/* SCREEN UI SIDEBAR */}
-
         <mesh position={[-0.78, -0.08, 0.09]}>
           <boxGeometry args={[0.34, 0.95, 0.01]} />
           <meshBasicMaterial color='#FBE2D8' />
         </mesh>
 
         {/* SCREEN UI CARDS */}
-
         {[-0.25, 0.35].map(x => (
           <mesh key={x} position={[x, 0.2, 0.09]}>
             <boxGeometry args={[0.65, 0.42, 0.01]} />
@@ -98,14 +93,12 @@ const StudyWorkspace = () => {
         ))}
 
         {/* SCREEN UI PROGRESS BAR */}
-
         <mesh position={[0.28, -0.38, 0.09]}>
           <boxGeometry args={[1.1, 0.09, 0.01]} />
           <meshBasicMaterial color='#168F83' />
         </mesh>
 
         {/* MONITOR STAND */}
-
         <mesh position={[0, -0.94, -0.03]}>
           <boxGeometry args={[0.22, 0.55, 0.18]} />
           <meshStandardMaterial color='#B77B6B' />
@@ -118,7 +111,6 @@ const StudyWorkspace = () => {
       </group>
 
       {/* KEYBOARD */}
-
       <group position={[-0.15, -1.02, 0.75]} rotation={[-0.08, 0, 0]}>
         <mesh>
           <boxGeometry args={[1.65, 0.08, 0.55]} />
@@ -139,14 +131,12 @@ const StudyWorkspace = () => {
       </group>
 
       {/* MOUSE */}
-
       <mesh position={[1.05, -1.02, 0.72]} rotation={[0, -0.2, 0]}>
         <capsuleGeometry args={[0.13, 0.17, 6, 12]} />
         <meshStandardMaterial color='#FFFAF7' />
       </mesh>
 
       {/* BOOK STACK */}
-
       <group position={[-1.95, -0.96, 0.48]}>
         <mesh position={[0, 0, 0]}>
           <boxGeometry args={[0.9, 0.16, 0.72]} />
@@ -165,7 +155,6 @@ const StudyWorkspace = () => {
       </group>
 
       {/* OPEN NOTEBOOK */}
-
       <group position={[1.85, -1.04, 0.45]} rotation={[0, -0.12, 0]}>
         <mesh>
           <boxGeometry args={[0.85, 0.045, 0.65]} />
@@ -186,30 +175,22 @@ const StudyWorkspace = () => {
       </group>
 
       {/* PEN */}
-
       <mesh position={[2.15, -0.94, 0.85]} rotation={[0, 0, -0.3]}>
         <cylinderGeometry args={[0.025, 0.025, 0.55, 12]} />
         <meshStandardMaterial color='#E97860' metalness={0.5} />
       </mesh>
 
       {/* TABLE LAMP */}
-
       <group position={[2.15, -0.5, -0.55]}>
-        {/* LAMP BASE */}
-
         <mesh position={[0, -0.53, 0]}>
           <cylinderGeometry args={[0.3, 0.35, 0.12, 32]} />
           <meshStandardMaterial color='#168F83' />
         </mesh>
 
-        {/* LAMP ARM */}
-
         <mesh position={[0, -0.08, 0]}>
           <cylinderGeometry args={[0.045, 0.045, 0.85, 16]} />
           <meshStandardMaterial color='#E97860' />
         </mesh>
-
-        {/* LAMP SHADE */}
 
         <mesh position={[0, 0.42, 0]}>
           <coneGeometry args={[0.38, 0.48, 32, 1, true]} />
@@ -225,7 +206,6 @@ const StudyWorkspace = () => {
       </group>
 
       {/* PLANT POT */}
-
       <group position={[-2.05, -0.48, -0.55]}>
         <mesh position={[0, -0.38, 0]}>
           <cylinderGeometry args={[0.22, 0.16, 0.45, 24]} />
@@ -233,7 +213,6 @@ const StudyWorkspace = () => {
         </mesh>
 
         {/* PLANT STEMS */}
-
         {[0, 1, 2].map(i => (
           <mesh
             key={i}
@@ -246,7 +225,6 @@ const StudyWorkspace = () => {
         ))}
 
         {/* LEAVES */}
-
         {[-1, 0, 1].map(i => (
           <mesh
             key={i}
@@ -260,21 +238,18 @@ const StudyWorkspace = () => {
       </group>
 
       {/* CHAIR BACK */}
-
       <mesh position={[0, -0.1, -1.8]}>
         <boxGeometry args={[1.65, 1.9, 0.18]} />
         <meshStandardMaterial color='#D99582' roughness={0.5} />
       </mesh>
 
       {/* CHAIR SEAT */}
-
       <mesh position={[0, -1.1, -1.35]}>
         <boxGeometry args={[1.75, 0.2, 1]} />
         <meshStandardMaterial color='#F0B9A7' roughness={0.5} />
       </mesh>
 
       {/* CHAIR SUPPORT */}
-
       <mesh position={[0, -1.65, -1.35]}>
         <cylinderGeometry args={[0.07, 0.07, 0.9, 16]} />
         <meshStandardMaterial color='#A87D70' metalness={0.5} />
@@ -300,7 +275,6 @@ const HeroSection = () => {
       <div className='container hero-container'>
         <div className='row align-items-center'>
           {/* LEFT CONTENT */}
-
           <motion.div
             className='col-lg-6 hero-content'
             initial={{ opacity: 0, y: 35 }}
@@ -356,7 +330,6 @@ const HeroSection = () => {
           </motion.div>
 
           {/* RIGHT 3D WORKSPACE */}
-
           <motion.div
             className='col-lg-6 hero-visual'
             initial={{ opacity: 0, scale: 0.88 }}
@@ -371,8 +344,11 @@ const HeroSection = () => {
                 fov: 36
               }}
               dpr={[1, 1.5]}
-              shadows
-              gl={{ antialias: true, alpha: true }}
+              shadows='percentage'
+              gl={{
+                antialias: true,
+                alpha: true
+              }}
               style={{
                 width: '100%',
                 height: '590px'
@@ -414,3 +390,4 @@ const HeroSection = () => {
 }
 
 export default HeroSection
+

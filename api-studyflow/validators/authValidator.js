@@ -1,50 +1,6 @@
 const { body } = require('express-validator')
 
-// Register Validation
-const registerValidator = [
-  body('firstName')
-    .trim()
-    .notEmpty()
-    .withMessage('First name is required')
-    .isLength({ max: 50 })
-    .withMessage('First name cannot exceed 50 characters'),
-
-  body('email')
-    .trim()
-    .notEmpty()
-    .withMessage('Email is required')
-    .isEmail()
-    .withMessage('Please provide a valid email')
-    .normalizeEmail(),
-
-  body('password')
-    .isString()
-    .withMessage('Password must be a string')
-    .isLength({ min: 8 })
-    .withMessage('Password must be at least 8 characters long'),
-
-  body('mobileNumber')
-    .optional({ values: 'falsy' })
-    .isMobilePhone('any')
-    .withMessage('Please provide a valid mobile number')
-]
-
-const loginValidator = [
-  body('email')
-    .trim()
-    .notEmpty()
-    .withMessage('Email is required')
-    .isEmail()
-    .withMessage('Please provide a valid email')
-    .normalizeEmail(),
-
-  body('password')
-    .notEmpty()
-    .withMessage('Password is required')
-    .isString()
-    .withMessage('Password must be a string')
-]
-
+// Common validation helpers
 const allowedEducationTypes = [
   'School',
   'College',
@@ -54,11 +10,100 @@ const allowedEducationTypes = [
   'Self Study'
 ]
 
+const isPasswordWithinLimit = value => {
+  return Buffer.byteLength(value, 'utf8') <= 72
+}
+
+// REGISTER VALIDATION
+const registerValidator = [
+  body('firstName')
+    .isString()
+    .withMessage('First name must be a string')
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage('First name is required')
+    .isLength({ max: 50 })
+    .withMessage('First name cannot exceed 50 characters'),
+
+  body('lastName')
+    .optional()
+    .isString()
+    .withMessage('Last name must be a string')
+    .bail()
+    .trim()
+    .isLength({ max: 50 })
+    .withMessage('Last name cannot exceed 50 characters'),
+
+  body('email')
+    .isString()
+    .withMessage('Email must be a string')
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage('Email is required')
+    .isLength({ max: 254 })
+    .withMessage('Email cannot exceed 254 characters')
+    .isEmail()
+    .withMessage('Please provide a valid email')
+    .normalizeEmail(),
+
+  body('password')
+    .isString()
+    .withMessage('Password must be a string')
+    .bail()
+    .isLength({ min: 8 })
+    .withMessage('Password must be at least 8 characters long')
+    .custom(isPasswordWithinLimit)
+    .withMessage('Password cannot exceed 72 bytes'),
+
+  body('mobileNumber')
+    .optional({ values: 'falsy' })
+    .isString()
+    .withMessage('Mobile number must be a string')
+    .bail()
+    .trim()
+    .isMobilePhone('any')
+    .withMessage('Please provide a valid mobile number'),
+
+  body('educationType')
+    .optional()
+    .isIn(allowedEducationTypes)
+    .withMessage('Invalid education type')
+]
+
+// LOGIN VALIDATION
+const loginValidator = [
+  body('email')
+    .isString()
+    .withMessage('Email must be a string')
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage('Email is required')
+    .isLength({ max: 254 })
+    .withMessage('Invalid email or password')
+    .isEmail()
+    .withMessage('Please provide a valid email')
+    .normalizeEmail(),
+
+  body('password')
+    .isString()
+    .withMessage('Password must be a string')
+    .bail()
+    .notEmpty()
+    .withMessage('Password is required')
+    .custom(isPasswordWithinLimit)
+    .withMessage('Invalid email or password')
+]
+
+// UPDATE PROFILE VALIDATION
 const updateProfileValidator = [
   body('firstName')
     .optional()
     .isString()
     .withMessage('First name must be a string')
+    .bail()
     .trim()
     .notEmpty()
     .withMessage('First name cannot be empty')
@@ -69,6 +114,7 @@ const updateProfileValidator = [
     .optional()
     .isString()
     .withMessage('Last name must be a string')
+    .bail()
     .trim()
     .isLength({ max: 50 })
     .withMessage('Last name cannot exceed 50 characters'),
@@ -77,6 +123,7 @@ const updateProfileValidator = [
     .optional()
     .isString()
     .withMessage('Mobile number must be a string')
+    .bail()
     .trim()
     .matches(/^\+[1-9]\d{7,14}$/)
     .withMessage('Enter a valid mobile number with country code'),
@@ -90,14 +137,16 @@ const updateProfileValidator = [
     .optional()
     .isString()
     .withMessage('Institution must be a string')
+    .bail()
     .trim()
-    .isLength({ max: 100 })
-    .withMessage('Institution cannot exceed 100 characters'),
+    .isLength({ max: 150 })
+    .withMessage('Institution cannot exceed 150 characters'),
 
   body('course')
     .optional()
     .isString()
     .withMessage('Course must be a string')
+    .bail()
     .trim()
     .isLength({ max: 100 })
     .withMessage('Course cannot exceed 100 characters'),
@@ -106,6 +155,7 @@ const updateProfileValidator = [
     .optional()
     .isString()
     .withMessage('Class name must be a string')
+    .bail()
     .trim()
     .isLength({ max: 50 })
     .withMessage('Class name cannot exceed 50 characters'),
@@ -114,39 +164,47 @@ const updateProfileValidator = [
     .optional()
     .isString()
     .withMessage('Semester must be a string')
+    .bail()
     .trim()
-    .isLength({ max: 30 })
-    .withMessage('Semester cannot exceed 30 characters'),
+    .isLength({ max: 50 })
+    .withMessage('Semester cannot exceed 50 characters'),
 
   body('academicYear')
     .optional()
     .isString()
     .withMessage('Academic year must be a string')
+    .bail()
     .trim()
     .isLength({ max: 30 })
     .withMessage('Academic year cannot exceed 30 characters')
 ]
 
+// CHANGE PASSWORD VALIDATION
 const changePasswordValidator = [
   body('currentPassword')
+    .isString()
+    .withMessage('Current password must be a string')
+    .bail()
     .notEmpty()
     .withMessage('Current password is required')
-    .isString()
-    .withMessage('Current password must be a string'),
+    .custom(isPasswordWithinLimit)
+    .withMessage('Invalid current password'),
 
   body('newPassword')
-    .notEmpty()
-    .withMessage('New password is required')
     .isString()
     .withMessage('New password must be a string')
+    .bail()
     .isLength({ min: 8 })
-    .withMessage('New password must contain at least 8 characters'),
+    .withMessage('New password must contain at least 8 characters')
+    .custom(isPasswordWithinLimit)
+    .withMessage('New password cannot exceed 72 bytes'),
 
   body('confirmNewPassword')
-    .notEmpty()
-    .withMessage('Confirm password is required')
     .isString()
     .withMessage('Confirm password must be a string')
+    .bail()
+    .notEmpty()
+    .withMessage('Confirm password is required')
     .custom((value, { req }) => {
       if (value !== req.body.newPassword) {
         throw new Error('New password and confirm password do not match')
@@ -156,25 +214,33 @@ const changePasswordValidator = [
     })
 ]
 
+// SEND EMAIL RESET OTP
 const sendEmailResetOtpValidator = [
   body('email')
     .isString()
     .withMessage('Email must be a string')
+    .bail()
     .trim()
     .notEmpty()
     .withMessage('Email is required')
+    .isLength({ max: 254 })
+    .withMessage('Email cannot exceed 254 characters')
     .isEmail()
     .withMessage('Please enter a valid email address')
     .normalizeEmail()
 ]
 
+// VERIFY EMAIL RESET OTP
 const verifyEmailResetOtpValidator = [
   body('email')
     .isString()
     .withMessage('Email must be a string')
+    .bail()
     .trim()
     .notEmpty()
     .withMessage('Email is required')
+    .isLength({ max: 254 })
+    .withMessage('Email cannot exceed 254 characters')
     .isEmail()
     .withMessage('Please enter a valid email address')
     .normalizeEmail(),
@@ -182,32 +248,41 @@ const verifyEmailResetOtpValidator = [
   body('otp')
     .isString()
     .withMessage('OTP must be a string')
+    .bail()
     .matches(/^[A-Za-z0-9]{6}$/)
     .withMessage('OTP must be exactly 6 alphanumeric characters')
 ]
 
+// SEND MOBILE RESET OTP
 const sendMobileResetOtpValidator = [
   body('mobileNumber')
     .isString()
     .withMessage('Mobile number must be a string')
+    .bail()
+    .trim()
     .matches(/^\+[1-9]\d{7,14}$/)
     .withMessage('Enter a valid mobile number with country code')
 ]
 
+// VERIFY MOBILE RESET OTP
 const verifyMobileResetOtpValidator = [
   body('mobileNumber')
     .isString()
     .withMessage('Mobile number must be a string')
+    .bail()
+    .trim()
     .matches(/^\+[1-9]\d{7,14}$/)
     .withMessage('Enter a valid mobile number with country code'),
 
   body('otp')
     .isString()
     .withMessage('OTP must be a string')
+    .bail()
     .matches(/^\d{6}$/)
     .withMessage('OTP must be exactly 6 digits')
 ]
 
+// RESET PASSWORD VALIDATION
 const resetPasswordValidator = [
   // Exactly one identity: Email OR Mobile
   body().custom((value, { req }) => {
@@ -230,25 +305,31 @@ const resetPasswordValidator = [
   body('email')
     .custom(value => {
       if (value === undefined || value === '') return true
+
       if (typeof value !== 'string') {
         throw new Error('Email must be a string')
       }
+
       return true
     })
     .bail()
     .if(value => typeof value === 'string' && value.trim() !== '')
     .trim()
+    .isLength({ max: 254 })
+    .withMessage('Email cannot exceed 254 characters')
     .isEmail()
     .withMessage('Please provide a valid email address')
     .normalizeEmail(),
 
-  // Mobile number validation
+  // Mobile validation
   body('mobileNumber')
     .custom(value => {
       if (value === undefined || value === '') return true
+
       if (typeof value !== 'string') {
         throw new Error('Mobile number must be a string')
       }
+
       return true
     })
     .bail()
@@ -257,7 +338,7 @@ const resetPasswordValidator = [
     .matches(/^\+[1-9]\d{7,14}$/)
     .withMessage('Enter a valid mobile number with country code'),
 
-  // Reset token validation
+  // Reset token
   body('resetToken')
     .isString()
     .withMessage('Reset token must be a string')
@@ -265,19 +346,23 @@ const resetPasswordValidator = [
     .matches(/^[a-fA-F0-9]{64}$/)
     .withMessage('Invalid or expired reset token'),
 
-  // New password validation
+  // New password
   body('newPassword')
     .isString()
     .withMessage('New password must be a string')
     .bail()
     .isLength({ min: 8 })
-    .withMessage('Password must be at least 8 characters long'),
+    .withMessage('Password must be at least 8 characters long')
+    .custom(isPasswordWithinLimit)
+    .withMessage('Password cannot exceed 72 bytes'),
 
-  // Confirm password validation
+  // Confirm password
   body('confirmPassword')
     .isString()
     .withMessage('Confirm password must be a string')
     .bail()
+    .notEmpty()
+    .withMessage('Confirm password is required')
     .custom((value, { req }) => {
       if (value !== req.body.newPassword) {
         throw new Error('Passwords do not match')

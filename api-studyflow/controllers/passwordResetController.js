@@ -14,13 +14,41 @@ const OTP_EXPIRY = 5 * 60 * 1000
 const RESET_TOKEN_EXPIRY = 10 * 60 * 1000
 const RESEND_COOLDOWN = 60 * 1000
 const MAX_OTP_ATTEMPTS = 5
+const MAX_PASSWORD_BYTES = 72
+
+const GENERIC_EMAIL_MESSAGE = 'If an account exists, an OTP will be sent'
+
+const GENERIC_MOBILE_MESSAGE =
+  'If a verified account exists, an OTP will be sent'
 
 // ========================================
 // HELPER FUNCTIONS
 // ========================================
 
-// Generate 6-character email OTP
-// Guarantees uppercase, lowercase and number
+const isValidEmail = email => {
+  return (
+    typeof email === 'string' &&
+    email.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  )
+}
+
+const isValidMobile = mobileNumber => {
+  return (
+    typeof mobileNumber === 'string' && /^\+[1-9]\d{7,14}$/.test(mobileNumber)
+  )
+}
+
+const isValidPassword = password => {
+  return (
+    typeof password === 'string' &&
+    password.length >= 8 &&
+    Buffer.byteLength(password, 'utf8') <= MAX_PASSWORD_BYTES
+  )
+}
+
+// Generate 6-character email OTP.
+// Guarantees uppercase, lowercase and number.
 const generateEmailOtp = () => {
   const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
   const lowercase = 'abcdefghijklmnopqrstuvwxyz'
@@ -38,7 +66,7 @@ const generateEmailOtp = () => {
     otp.push(allCharacters[crypto.randomInt(allCharacters.length)])
   }
 
-  // Secure shuffle
+  // Cryptographically secure shuffle
   for (let i = otp.length - 1; i > 0; i--) {
     const j = crypto.randomInt(i + 1)
     ;[otp[i], otp[j]] = [otp[j], otp[i]]
@@ -64,6 +92,15 @@ const generateResetToken = () => {
 
 // Timing-safe hash comparison
 const compareHashes = (submittedHash, storedHash) => {
+  if (
+    typeof submittedHash !== 'string' ||
+    typeof storedHash !== 'string' ||
+    !/^[a-f0-9]{64}$/i.test(submittedHash) ||
+    !/^[a-f0-9]{64}$/i.test(storedHash)
+  ) {
+    return false
+  }
+
   const submitted = Buffer.from(submittedHash, 'hex')
   const stored = Buffer.from(storedHash, 'hex')
 
@@ -71,25 +108,6 @@ const compareHashes = (submittedHash, storedHash) => {
     submitted.length === stored.length &&
     crypto.timingSafeEqual(submitted, stored)
   )
-}
-
-// Generate reset token after OTP verification
-const createResetToken = async resetRecord => {
-  const resetToken = generateResetToken()
-
-  resetRecord.otpHash = undefined
-  resetRecord.otpExpiresAt = undefined
-  resetRecord.otpAttempts = 0
-
-  resetRecord.otpVerified = true
-  resetRecord.verifiedAt = new Date()
-
-  resetRecord.resetTokenHash = hashResetToken(resetToken)
-  resetRecord.resetTokenExpiresAt = new Date(Date.now() + RESET_TOKEN_EXPIRY)
-
-  await resetRecord.save()
-
-  return resetToken
 }
 
 // Find or create reset record
@@ -107,19 +125,22 @@ const getResetRecord = async userId => {
 const checkResendCooldown = record => {
   if (!record?.lastSentAt) return false
 
-  return Date.now() - record.lastSentAt.getTime() < RESEND_COOLDOWN
+  return Date.now() - new Date(record.lastSentAt).getTime() < RESEND_COOLDOWN
 }
 
-// Invalidate pending OTP
+// Invalidate pending OTP and reset token
 const invalidateOtp = async record => {
   record.otpHash = undefined
   record.otpExpiresAt = undefined
   record.otpAttempts = 0
   record.lastSentAt = undefined
+
   record.otpVerified = false
   record.verifiedAt = undefined
+
   record.resetTokenHash = undefined
   record.resetTokenExpiresAt = undefined
+  record.resetProcessingUntil = undefined
 
   await record.save()
 }
@@ -130,19 +151,16 @@ const invalidateOtp = async record => {
 
 const sendEmailResetOtp = async (req, res) => {
   try {
-    const { email } = req.body
+    const { email } = req.body || {}
 
-    if (
-      typeof email !== 'string' ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
-    ) {
+    if (!isValidEmail(email)) {
       return res.status(400).json({
         success: false,
         message: 'Please enter a valid email address'
       })
     }
 
-    const normalizedEmail = email.toLowerCase().trim()
+    const normalizedEmail = email.trim().toLowerCase()
 
     const user = await User.findOne({
       email: normalizedEmail,
@@ -153,16 +171,17 @@ const sendEmailResetOtp = async (req, res) => {
     if (!user) {
       return res.status(200).json({
         success: true,
-        message: 'If an account exists, an OTP will be sent'
+        message: GENERIC_EMAIL_MESSAGE
       })
     }
 
     const record = await getResetRecord(user._id)
 
+    // Return the same public response during cooldown
     if (checkResendCooldown(record)) {
-      return res.status(429).json({
-        success: false,
-        message: 'Please wait before requesting another OTP'
+      return res.status(200).json({
+        success: true,
+        message: GENERIC_EMAIL_MESSAGE
       })
     }
 
@@ -179,6 +198,7 @@ const sendEmailResetOtp = async (req, res) => {
 
     record.resetTokenHash = undefined
     record.resetTokenExpiresAt = undefined
+    record.resetProcessingUntil = undefined
 
     await record.save()
 
@@ -211,10 +231,10 @@ const sendEmailResetOtp = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: 'If an account exists, an OTP will be sent'
+      message: GENERIC_EMAIL_MESSAGE
     })
   } catch (error) {
-    console.error('Send Email Reset OTP:', error.message)
+    console.error('Send Email Reset OTP failed')
 
     return res.status(500).json({
       success: false,
@@ -229,12 +249,11 @@ const sendEmailResetOtp = async (req, res) => {
 
 const verifyEmailResetOtp = async (req, res) => {
   try {
-    const { email, otp } = req.body
+    const { email, otp } = req.body || {}
 
     if (
-      typeof email !== 'string' ||
+      !isValidEmail(email) ||
       typeof otp !== 'string' ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
       !/^[A-Za-z0-9]{6}$/.test(otp)
     ) {
       return res.status(400).json({
@@ -244,7 +263,7 @@ const verifyEmailResetOtp = async (req, res) => {
     }
 
     const user = await User.findOne({
-      email: email.toLowerCase().trim(),
+      email: email.trim().toLowerCase(),
       status: 'Active'
     })
 
@@ -289,12 +308,14 @@ const verifyEmailResetOtp = async (req, res) => {
     const submittedHash = hashOtp(otp)
     const isValid = compareHashes(submittedHash, record.otpHash)
 
-    // Wrong OTP: atomic attempt increment
+    // Wrong OTP: atomic attempt increment.
+    // Match the original hash to avoid incrementing a newly issued OTP.
     if (!isValid) {
       const updatedRecord = await PasswordReset.findOneAndUpdate(
         {
           _id: record._id,
           otpVerified: false,
+          otpHash: record.otpHash,
           otpExpiresAt: { $gt: now },
           otpAttempts: { $lt: MAX_OTP_ATTEMPTS }
         },
@@ -307,9 +328,9 @@ const verifyEmailResetOtp = async (req, res) => {
       )
 
       if (!updatedRecord) {
-        return res.status(429).json({
+        return res.status(400).json({
           success: false,
-          message: 'Maximum attempts exceeded. Request a new OTP'
+          message: 'OTP expired or already used. Request a new OTP'
         })
       }
 
@@ -317,7 +338,10 @@ const verifyEmailResetOtp = async (req, res) => {
         .status(updatedRecord.otpAttempts >= MAX_OTP_ATTEMPTS ? 429 : 400)
         .json({
           success: false,
-          message: 'Incorrect OTP',
+          message:
+            updatedRecord.otpAttempts >= MAX_OTP_ATTEMPTS
+              ? 'Maximum attempts exceeded. Request a new OTP'
+              : 'Incorrect OTP',
           remainingAttempts: Math.max(
             0,
             MAX_OTP_ATTEMPTS - updatedRecord.otpAttempts
@@ -325,7 +349,7 @@ const verifyEmailResetOtp = async (req, res) => {
         })
     }
 
-    // Correct OTP: atomically verify and create one reset token
+    // Correct OTP: generate one reset token.
     const resetToken = generateResetToken()
 
     const verifiedRecord = await PasswordReset.findOneAndUpdate(
@@ -368,7 +392,7 @@ const verifyEmailResetOtp = async (req, res) => {
       resetToken
     })
   } catch (error) {
-    console.error('Verify Email Reset OTP:', error.message)
+    console.error('Verify Email Reset OTP failed')
 
     return res.status(500).json({
       success: false,
@@ -383,12 +407,9 @@ const verifyEmailResetOtp = async (req, res) => {
 
 const sendMobileResetOtp = async (req, res) => {
   try {
-    const { mobileNumber } = req.body
+    const { mobileNumber } = req.body || {}
 
-    if (
-      typeof mobileNumber !== 'string' ||
-      !/^\+[1-9]\d{7,14}$/.test(mobileNumber)
-    ) {
+    if (!isValidMobile(mobileNumber)) {
       return res.status(400).json({
         success: false,
         message: 'Enter a valid mobile number with country code'
@@ -405,21 +426,22 @@ const sendMobileResetOtp = async (req, res) => {
     if (!user) {
       return res.status(200).json({
         success: true,
-        message: 'If a verified account exists, an OTP will be sent'
+        message: GENERIC_MOBILE_MESSAGE
       })
     }
 
     const record = await getResetRecord(user._id)
 
     if (checkResendCooldown(record)) {
-      return res.status(429).json({
-        success: false,
-        message: 'Please wait before requesting another OTP'
+      return res.status(200).json({
+        success: true,
+        message: GENERIC_MOBILE_MESSAGE
       })
     }
 
     // Prepare database record first
     record.channel = 'Mobile'
+
     record.otpHash = undefined
     record.otpExpiresAt = undefined
     record.otpAttempts = 0
@@ -430,11 +452,11 @@ const sendMobileResetOtp = async (req, res) => {
 
     record.resetTokenHash = undefined
     record.resetTokenExpiresAt = undefined
+    record.resetProcessingUntil = undefined
 
     await record.save()
 
     try {
-      // Twilio sends and manages numeric OTP
       await sendOtp(mobileNumber)
     } catch (smsError) {
       await invalidateOtp(record)
@@ -443,10 +465,10 @@ const sendMobileResetOtp = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: 'If a verified account exists, an OTP will be sent'
+      message: GENERIC_MOBILE_MESSAGE
     })
   } catch (error) {
-    console.error('Send Mobile Reset OTP:', error.message)
+    console.error('Send Mobile Reset OTP failed')
 
     return res.status(500).json({
       success: false,
@@ -461,11 +483,10 @@ const sendMobileResetOtp = async (req, res) => {
 
 const verifyMobileResetOtp = async (req, res) => {
   try {
-    const { mobileNumber, otp } = req.body
+    const { mobileNumber, otp } = req.body || {}
 
     if (
-      typeof mobileNumber !== 'string' ||
-      !/^\+[1-9]\d{7,14}$/.test(mobileNumber) ||
+      !isValidMobile(mobileNumber) ||
       typeof otp !== 'string' ||
       !/^\d{6}$/.test(otp)
     ) {
@@ -514,7 +535,7 @@ const verifyMobileResetOtp = async (req, res) => {
       })
     }
 
-    // Twilio verifies OTP
+    // Twilio verifies and manages the numeric OTP
     const isValid = await verifyOtp(mobileNumber, otp)
 
     if (!isValid) {
@@ -530,27 +551,26 @@ const verifyMobileResetOtp = async (req, res) => {
         })
     }
 
-    // Correct OTP: atomically issue only one reset token
+    const verificationTime = new Date()
     const resetToken = generateResetToken()
 
+    // Atomically issue only one reset token.
     const verifiedRecord = await PasswordReset.findOneAndUpdate(
       {
         _id: record._id,
         channel: 'Mobile',
         otpVerified: false,
-        otpAttempts: {
-          $gte: record.otpAttempts
-        },
-        lastSentAt: {
-          $gt: new Date(Date.now() - OTP_EXPIRY)
-        }
+        otpAttempts: record.otpAttempts,
+        lastSentAt: { $gt: new Date(Date.now() - OTP_EXPIRY) }
       },
       {
         $set: {
           otpVerified: true,
-          verifiedAt: new Date(),
+          verifiedAt: verificationTime,
           resetTokenHash: hashResetToken(resetToken),
-          resetTokenExpiresAt: new Date(Date.now() + RESET_TOKEN_EXPIRY)
+          resetTokenExpiresAt: new Date(
+            verificationTime.getTime() + RESET_TOKEN_EXPIRY
+          )
         }
       },
       {
@@ -571,7 +591,7 @@ const verifyMobileResetOtp = async (req, res) => {
       resetToken
     })
   } catch (error) {
-    console.error('Verify Mobile Reset OTP:', error.message)
+    console.error('Verify Mobile Reset OTP failed')
 
     return res.status(500).json({
       success: false,
@@ -591,7 +611,7 @@ const resetPassword = async (req, res) => {
 
   try {
     const { email, mobileNumber, resetToken, newPassword, confirmPassword } =
-      req.body
+      req.body || {}
 
     // Validate input types
     if (
@@ -607,7 +627,6 @@ const resetPassword = async (req, res) => {
       })
     }
 
-    // Exactly one identity is required
     const normalizedEmail =
       typeof email === 'string' ? email.trim().toLowerCase() : ''
 
@@ -617,10 +636,21 @@ const resetPassword = async (req, res) => {
     const hasEmail = normalizedEmail.length > 0
     const hasMobile = normalizedMobile.length > 0
 
+    // Exactly one identity is required
     if (hasEmail === hasMobile) {
       return res.status(400).json({
         success: false,
         message: 'Provide either email or mobile number.'
+      })
+    }
+
+    if (
+      (hasEmail && !isValidEmail(normalizedEmail)) ||
+      (hasMobile && !isValidMobile(normalizedMobile))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Enter a valid email or mobile number.'
       })
     }
 
@@ -632,11 +662,12 @@ const resetPassword = async (req, res) => {
       })
     }
 
-    // Validate password
-    if (newPassword.length < 8) {
+    // Validate password and bcrypt byte limit
+    if (!isValidPassword(newPassword)) {
       return res.status(400).json({
         success: false,
-        message: 'Password must be at least 8 characters long.'
+        message:
+          'Password must be at least 8 characters and cannot exceed 72 UTF-8 bytes.'
       })
     }
 
@@ -687,14 +718,14 @@ const resetPassword = async (req, res) => {
     }
 
     // Timing-safe token comparison
-    if (!compareHashes(record.resetTokenHash, tokenHash)) {
+    if (!compareHashes(tokenHash, record.resetTokenHash)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid or expired reset token.'
       })
     }
 
-    // Atomically claim the reset token.
+    // Atomically claim reset token.
     // Only one simultaneous request can claim this token.
     const claimed = await PasswordReset.findOneAndUpdate(
       {
@@ -731,14 +762,15 @@ const resetPassword = async (req, res) => {
     claimedRecord = claimed
 
     // Update password.
-    // user.save() triggers the User model's bcrypt pre-save hook.
+    // User.save() triggers bcrypt pre-save hook.
     user.password = newPassword
     user.tokenVersion = (user.tokenVersion || 0) + 1
 
     await user.save()
+
     passwordSaved = true
 
-    // Delete the used reset record
+    // Delete used reset record
     await PasswordReset.deleteOne({
       _id: claimed._id,
       resetTokenHash: tokenHash
@@ -750,9 +782,9 @@ const resetPassword = async (req, res) => {
         'Password reset successfully. Please login with your new password.'
     })
   } catch (error) {
-    console.error('Reset password error:', error.message)
+    console.error('Reset password failed')
 
-    // If password was not saved, release the processing lock
+    // If password was not saved, release processing lock
     // so the user can retry with the same valid token.
     if (claimedRecord && !passwordSaved) {
       try {
@@ -767,7 +799,7 @@ const resetPassword = async (req, res) => {
           }
         )
       } catch (releaseError) {
-        console.error('Reset lock release failed:', releaseError.message)
+        console.error('Reset lock release failed')
       }
     }
 
@@ -777,6 +809,10 @@ const resetPassword = async (req, res) => {
     })
   }
 }
+
+// ========================================
+// EXPORTS
+// ========================================
 
 module.exports = {
   sendEmailResetOtp,

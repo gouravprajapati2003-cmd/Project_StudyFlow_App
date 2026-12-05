@@ -24,8 +24,6 @@ import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
 import '../../styles/Tasks.css'
 
-const STORAGE_KEY = 'studyflow_tasks'
-
 const getToday = () => {
   const date = new Date()
   const year = date.getFullYear()
@@ -34,8 +32,6 @@ const getToday = () => {
 
   return `${year}-${month}-${day}`
 }
-
-const today = getToday()
 
 const emptyForm = {
   title: '',
@@ -78,15 +74,65 @@ const modalVariants = {
   }
 }
 
-// Normalize MongoDB task response for the existing UI
+// Get the currently logged-in account ID.
+const getStoredAccountId = () => {
+  try {
+    const stored = JSON.parse(localStorage.getItem('userData') || '{}')
+
+    const user = stored.user || stored.data?.user || stored
+
+    const id =
+      user._id || user.id || user.userId || localStorage.getItem('userEmail')
+
+    return String(id || 'guest')
+  } catch {
+    return String(localStorage.getItem('userEmail') || 'guest')
+  }
+}
+
+// Account-specific localStorage key.
+// Example: studyflow_tasks_65abc123
+const getTasksStorageKey = accountId => `studyflow_tasks_${accountId}`
+
+// Safely normalize date values from MongoDB.
+const normalizeDueDate = value => {
+  if (!value) return ''
+
+  if (typeof value === 'string') {
+    const dateOnly = value.slice(0, 10)
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) {
+      return dateOnly
+    }
+  }
+
+  const parsedDate = new Date(value)
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return ''
+  }
+
+  const year = parsedDate.getFullYear()
+  const month = String(parsedDate.getMonth() + 1).padStart(2, '0')
+  const day = String(parsedDate.getDate()).padStart(2, '0')
+
+  return `${year}-${month}-${day}`
+}
+
+// Normalize MongoDB task response.
 const normalizeTask = task => ({
   ...task,
-  id: task._id,
-  dueDate:
-    typeof task.dueDate === 'string'
-      ? task.dueDate.slice(0, 10)
-      : new Date(task.dueDate).toISOString().slice(0, 10),
-  description: task.description || ''
+  id: String(task._id || task.id),
+  title: String(task.title || ''),
+  subject: String(task.subject || ''),
+  description: String(task.description || ''),
+  dueDate: normalizeDueDate(task.dueDate),
+  priority: ['High', 'Medium', 'Low'].includes(task.priority)
+    ? task.priority
+    : 'Medium',
+  status: ['Pending', 'In Progress', 'Completed'].includes(task.status)
+    ? task.status
+    : 'Pending'
 })
 
 const getErrorMessage = (error, fallback) =>
@@ -97,6 +143,7 @@ const Tasks = () => {
 
   const [tasks, setTasks] = useState([])
   const [isLoading, setIsLoading] = useState(true)
+
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
 
@@ -110,6 +157,8 @@ const Tasks = () => {
 
   const [deleteTarget, setDeleteTarget] = useState(null)
 
+  const [accountId, setAccountId] = useState(getStoredAccountId)
+
   const [messageModal, setMessageModal] = useState({
     open: false,
     type: 'success',
@@ -117,46 +166,110 @@ const Tasks = () => {
     message: ''
   })
 
-  // Fetch tasks from MongoDB
-  const fetchTasks = async () => {
-    try {
-      setIsLoading(true)
+  const today = getToday()
 
-      const response = await API.get('/tasks')
-      const serverTasks = response.data?.tasks
-
-      if (!Array.isArray(serverTasks)) {
-        throw new Error('Invalid tasks response from server.')
-      }
-
-      const normalizedTasks = serverTasks.map(normalizeTask)
-
-      setTasks(normalizedTasks)
-
-      // Keep a synced copy for the Notifications page.
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizedTasks))
-    } catch (error) {
-      showMessage(
-        'error',
-        'Unable to Load Tasks',
-        getErrorMessage(error, 'Unable to fetch your tasks. Please try again.')
-      )
-    } finally {
-      setIsLoading(false)
-    }
+  // MESSAGE MODAL
+  const showMessage = (type, title, message) => {
+    setMessageModal({
+      open: true,
+      type,
+      title,
+      message
+    })
   }
 
+  const closeMessageModal = () => {
+    setMessageModal(prev => ({
+      ...prev,
+      open: false
+    }))
+  }
+
+  // Detect account changes from another browser tab.
   useEffect(() => {
-    fetchTasks()
+    const syncAccount = event => {
+      if (
+        event.key === null ||
+        event.key === 'userData' ||
+        event.key === 'userToken' ||
+        event.key === 'userEmail'
+      ) {
+        setAccountId(getStoredAccountId())
+      }
+    }
+
+    window.addEventListener('storage', syncAccount)
+
+    return () => {
+      window.removeEventListener('storage', syncAccount)
+    }
   }, [])
 
-  // Sync server-backed tasks for Notifications compatibility.
+  // FETCH TASKS FROM MONGODB
   useEffect(() => {
-    if (!isLoading) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
-    }
-  }, [tasks, isLoading])
+    let isMounted = true
 
+    const fetchTasks = async () => {
+      setTasks([])
+      setIsLoading(true)
+
+      try {
+        const response = await API.get('/tasks')
+
+        const serverTasks = response.data?.tasks
+
+        if (!Array.isArray(serverTasks)) {
+          throw new Error('Invalid tasks response from server.')
+        }
+
+        const normalizedTasks = serverTasks.map(normalizeTask)
+
+        // Ignore an old account's API response.
+        if (!isMounted || getStoredAccountId() !== accountId) {
+          return
+        }
+
+        setTasks(normalizedTasks)
+      } catch (error) {
+        if (isMounted && getStoredAccountId() === accountId) {
+          showMessage(
+            'error',
+            'Unable to Load Tasks',
+            getErrorMessage(
+              error,
+              'Unable to fetch your tasks. Please try again.'
+            )
+          )
+        }
+      } finally {
+        if (isMounted && getStoredAccountId() === accountId) {
+          setIsLoading(false)
+        }
+      }
+    }
+
+    fetchTasks()
+
+    return () => {
+      isMounted = false
+    }
+  }, [accountId])
+
+  // SYNC TASKS FOR NOTIFICATIONS.
+  // Each account gets its own localStorage key.
+  useEffect(() => {
+    if (isLoading || getStoredAccountId() !== accountId) {
+      return
+    }
+
+    try {
+      localStorage.setItem(getTasksStorageKey(accountId), JSON.stringify(tasks))
+    } catch (error) {
+      console.error('Unable to sync tasks for notifications:', error)
+    }
+  }, [tasks, isLoading, accountId])
+
+  // STATISTICS
   const totalTasks = tasks.length
 
   const completedTasks = tasks.filter(
@@ -169,6 +282,7 @@ const Tasks = () => {
     task => task.status === 'In Progress'
   ).length
 
+  // SEARCH AND FILTER
   const filteredTasks = useMemo(() => {
     const search = searchTerm.trim().toLowerCase()
 
@@ -188,25 +302,14 @@ const Tasks = () => {
     })
   }, [tasks, searchTerm, priorityFilter, statusFilter])
 
-  const showMessage = (type, title, message) => {
-    setMessageModal({
-      open: true,
-      type,
-      title,
-      message
-    })
-  }
-
-  const closeMessageModal = () => {
-    setMessageModal(prev => ({ ...prev, open: false }))
-  }
-
+  // OPEN ADD MODAL
   const openAddModal = () => {
     setEditingId(null)
     setTaskForm({ ...emptyForm })
     setShowFormModal(true)
   }
 
+  // OPEN EDIT MODAL
   const openEditModal = task => {
     setEditingId(task.id)
 
@@ -222,6 +325,7 @@ const Tasks = () => {
     setShowFormModal(true)
   }
 
+  // CLOSE FORM MODAL
   const closeFormModal = () => {
     if (isSubmitting) return
 
@@ -230,8 +334,9 @@ const Tasks = () => {
     setTaskForm({ ...emptyForm })
   }
 
-  const handleFormChange = e => {
-    const { name, value } = e.target
+  // FORM INPUT CHANGE
+  const handleFormChange = event => {
+    const { name, value } = event.target
 
     setTaskForm(prev => ({
       ...prev,
@@ -240,13 +345,14 @@ const Tasks = () => {
   }
 
   // CREATE / UPDATE TASK
-  const handleSubmit = async e => {
-    e.preventDefault()
+  const handleSubmit = async event => {
+    event.preventDefault()
 
     if (isSubmitting) return
 
     const title = taskForm.title.trim()
     const subject = taskForm.subject.trim()
+    const description = taskForm.description.trim()
 
     if (!title || !subject || !taskForm.dueDate) {
       showMessage(
@@ -266,20 +372,48 @@ const Tasks = () => {
       return
     }
 
+    if (description.length > 300) {
+      showMessage(
+        'error',
+        'Description Too Long',
+        'Task description cannot exceed 300 characters.'
+      )
+      return
+    }
+
+    if (
+      !['High', 'Medium', 'Low'].includes(taskForm.priority) ||
+      !['Pending', 'In Progress', 'Completed'].includes(taskForm.status)
+    ) {
+      showMessage(
+        'error',
+        'Invalid Task Details',
+        'Please select a valid priority and task status.'
+      )
+      return
+    }
+
     const taskData = {
       title,
       subject,
-      description: taskForm.description.trim(),
+      description,
       dueDate: taskForm.dueDate,
       priority: taskForm.priority,
       status: taskForm.status
     }
 
+    const requestAccountId = accountId
+    const currentEditingId = editingId
+
     try {
       setIsSubmitting(true)
 
-      if (editingId) {
-        const response = await API.put(`/tasks/${editingId}`, taskData)
+      if (currentEditingId) {
+        const response = await API.put(`/tasks/${currentEditingId}`, taskData)
+
+        if (getStoredAccountId() !== requestAccountId) {
+          return
+        }
 
         const savedTask = response.data?.task
 
@@ -290,7 +424,9 @@ const Tasks = () => {
         const normalizedTask = normalizeTask(savedTask)
 
         setTasks(prev =>
-          prev.map(task => (task.id === editingId ? normalizedTask : task))
+          prev.map(task =>
+            task.id === currentEditingId ? normalizedTask : task
+          )
         )
 
         setShowFormModal(false)
@@ -304,6 +440,11 @@ const Tasks = () => {
         )
       } else {
         const response = await API.post('/tasks', taskData)
+
+        if (getStoredAccountId() !== requestAccountId) {
+          return
+        }
+
         const savedTask = response.data?.task
 
         if (!savedTask) {
@@ -324,11 +465,13 @@ const Tasks = () => {
         )
       }
     } catch (error) {
-      showMessage(
-        'error',
-        editingId ? 'Update Failed' : 'Unable to Add Task',
-        getErrorMessage(error, 'Something went wrong. Please try again.')
-      )
+      if (getStoredAccountId() === requestAccountId) {
+        showMessage(
+          'error',
+          currentEditingId ? 'Update Failed' : 'Unable to Add Task',
+          getErrorMessage(error, 'Something went wrong. Please try again.')
+        )
+      }
     } finally {
       setIsSubmitting(false)
     }
@@ -336,12 +479,18 @@ const Tasks = () => {
 
   // TOGGLE TASK STATUS
   const toggleTaskStatus = async task => {
+    const requestAccountId = accountId
+
     const nextStatus = task.status === 'Completed' ? 'Pending' : 'Completed'
 
     try {
       const response = await API.put(`/tasks/${task.id}`, {
         status: nextStatus
       })
+
+      if (getStoredAccountId() !== requestAccountId) {
+        return
+      }
 
       const savedTask = response.data?.task
 
@@ -355,14 +504,16 @@ const Tasks = () => {
         prev.map(item => (item.id === task.id ? normalizedTask : item))
       )
     } catch (error) {
-      showMessage(
-        'error',
-        'Status Update Failed',
-        getErrorMessage(
-          error,
-          'Unable to update task status. Please try again.'
+      if (getStoredAccountId() === requestAccountId) {
+        showMessage(
+          'error',
+          'Status Update Failed',
+          getErrorMessage(
+            error,
+            'Unable to update task status. Please try again.'
+          )
         )
-      )
+      }
     }
   }
 
@@ -370,13 +521,19 @@ const Tasks = () => {
   const handleDeleteTask = async () => {
     if (!deleteTarget || isDeleting) return
 
-    const deletedTitle = deleteTarget.title
-    const deletedId = deleteTarget.id
+    const target = deleteTarget
+    const deletedTitle = target.title
+    const deletedId = target.id
+    const requestAccountId = accountId
 
     try {
       setIsDeleting(true)
 
       await API.delete(`/tasks/${deletedId}`)
+
+      if (getStoredAccountId() !== requestAccountId) {
+        return
+      }
 
       setTasks(prev => prev.filter(task => task.id !== deletedId))
 
@@ -388,37 +545,54 @@ const Tasks = () => {
         `${deletedTitle} has been deleted successfully.`
       )
     } catch (error) {
-      showMessage(
-        'error',
-        'Delete Failed',
-        getErrorMessage(error, 'Unable to delete this task. Please try again.')
-      )
+      if (getStoredAccountId() === requestAccountId) {
+        showMessage(
+          'error',
+          'Delete Failed',
+          getErrorMessage(
+            error,
+            'Unable to delete this task. Please try again.'
+          )
+        )
+      }
     } finally {
       setIsDeleting(false)
     }
   }
 
+  // DATE FORMAT
   const formatDate = date => {
-    if (!date) return ''
+    if (!date) return 'No due date'
 
-    return new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', {
+    const parsedDate = new Date(`${date}T00:00:00`)
+
+    if (Number.isNaN(parsedDate.getTime())) {
+      return 'Invalid date'
+    }
+
+    return parsedDate.toLocaleDateString('en-IN', {
       day: 'numeric',
       month: 'short',
       year: 'numeric'
     })
   }
 
+  // DUE DATE LABEL
   const getDueLabel = date => {
+    if (!date) return 'No Date'
     if (date < today) return 'Overdue'
     if (date === today) return 'Due Today'
+
     return 'Upcoming'
   }
 
-  const getPriorityClass = priority => priority.toLowerCase()
+  const getPriorityClass = priority =>
+    String(priority || 'Medium').toLowerCase()
 
   const getStatusClass = status => {
     if (status === 'Completed') return 'completed'
     if (status === 'In Progress') return 'in-progress'
+
     return 'pending'
   }
 
@@ -442,14 +616,20 @@ const Tasks = () => {
           >
             <div>
               <span className='section-eyebrow'>STAY PRODUCTIVE</span>
+
               <h1>My Tasks</h1>
+
               <p>Plan your work, manage deadlines and track your progress.</p>
             </div>
 
             <motion.button
+              type='button'
               className='tasks-add-btn'
               onClick={openAddModal}
-              whileHover={{ y: -3, scale: 1.03 }}
+              whileHover={{
+                y: -3,
+                scale: 1.03
+              }}
               whileTap={{ scale: 0.95 }}
             >
               <Plus size={19} />
@@ -491,9 +671,18 @@ const Tasks = () => {
                 <motion.div
                   className='tasks-stat-card'
                   key={stat.label}
-                  initial={{ opacity: 0, y: 25 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.1, duration: 0.45 }}
+                  initial={{
+                    opacity: 0,
+                    y: 25
+                  }}
+                  animate={{
+                    opacity: 1,
+                    y: 0
+                  }}
+                  transition={{
+                    delay: index * 0.1,
+                    duration: 0.45
+                  }}
                   whileHover={{
                     y: -7,
                     transition: { duration: 0.25 }
@@ -504,6 +693,7 @@ const Tasks = () => {
                   </div>
 
                   <span>{stat.label}</span>
+
                   <h3>{String(stat.value).padStart(2, '0')}</h3>
                 </motion.div>
               )
@@ -524,7 +714,7 @@ const Tasks = () => {
                 type='search'
                 placeholder='Search tasks or subjects...'
                 value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
+                onChange={event => setSearchTerm(event.target.value)}
               />
 
               {searchTerm && (
@@ -541,7 +731,7 @@ const Tasks = () => {
             <div className='tasks-filters'>
               <select
                 value={priorityFilter}
-                onChange={e => setPriorityFilter(e.target.value)}
+                onChange={event => setPriorityFilter(event.target.value)}
                 aria-label='Filter by priority'
               >
                 <option value='All'>All Priorities</option>
@@ -552,7 +742,7 @@ const Tasks = () => {
 
               <select
                 value={statusFilter}
-                onChange={e => setStatusFilter(e.target.value)}
+                onChange={event => setStatusFilter(event.target.value)}
                 aria-label='Filter by status'
               >
                 <option value='All'>All Status</option>
@@ -576,7 +766,9 @@ const Tasks = () => {
                 animate={{ opacity: 1 }}
               >
                 <Clock3 size={38} />
+
                 <h3>Loading Tasks...</h3>
+
                 <p>Fetching your tasks from StudyFlow.</p>
               </motion.div>
             ) : (
@@ -602,7 +794,10 @@ const Tasks = () => {
                         }}
                         whileHover={{
                           y: -6,
-                          transition: { duration: 0.22, ease: 'easeOut' }
+                          transition: {
+                            duration: 0.22,
+                            ease: 'easeOut'
+                          }
                         }}
                       >
                         <button
@@ -679,7 +874,10 @@ const Tasks = () => {
                             className='task-edit-btn'
                             onClick={() => openEditModal(task)}
                             aria-label='Edit task'
-                            whileHover={{ y: -2, scale: 1.06 }}
+                            whileHover={{
+                              y: -2,
+                              scale: 1.06
+                            }}
                             whileTap={{ scale: 0.94 }}
                           >
                             <Pencil size={16} />
@@ -690,7 +888,10 @@ const Tasks = () => {
                             className='task-delete-btn'
                             onClick={() => setDeleteTarget(task)}
                             aria-label='Delete task'
-                            whileHover={{ y: -2, scale: 1.06 }}
+                            whileHover={{
+                              y: -2,
+                              scale: 1.06
+                            }}
                             whileTap={{ scale: 0.94 }}
                           >
                             <Trash2 size={16} />
@@ -702,11 +903,19 @@ const Tasks = () => {
                 ) : (
                   <motion.div
                     className='tasks-empty'
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
+                    initial={{
+                      opacity: 0,
+                      y: 20
+                    }}
+                    animate={{
+                      opacity: 1,
+                      y: 0
+                    }}
                   >
                     <ClipboardList size={42} />
+
                     <h3>No Tasks Found</h3>
+
                     <p>
                       {searchTerm ||
                       priorityFilter !== 'All' ||
@@ -719,6 +928,7 @@ const Tasks = () => {
                       priorityFilter === 'All' &&
                       statusFilter === 'All' && (
                         <button
+                          type='button'
                           className='tasks-add-btn'
                           onClick={openAddModal}
                         >
@@ -742,8 +952,10 @@ const Tasks = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onMouseDown={e => {
-              if (e.target === e.currentTarget) closeFormModal()
+            onMouseDown={event => {
+              if (event.target === event.currentTarget && !isSubmitting) {
+                closeFormModal()
+              }
             }}
           >
             <motion.div
@@ -756,6 +968,7 @@ const Tasks = () => {
               <div className='tasks-modal-header'>
                 <div>
                   <h2>{editingId ? 'Edit Task' : 'Create New Task'}</h2>
+
                   <p>
                     {editingId
                       ? 'Update your task details.'
@@ -779,6 +992,7 @@ const Tasks = () => {
                   <label>
                     Task Title <span>*</span>
                   </label>
+
                   <input
                     type='text'
                     name='title'
@@ -794,6 +1008,7 @@ const Tasks = () => {
                   <label>
                     Subject <span>*</span>
                   </label>
+
                   <input
                     type='text'
                     name='subject'
@@ -807,6 +1022,7 @@ const Tasks = () => {
 
                 <div className='tasks-form-group'>
                   <label>Description</label>
+
                   <textarea
                     name='description'
                     placeholder='Write a short description...'
@@ -822,10 +1038,11 @@ const Tasks = () => {
                     <label>
                       Due Date <span>*</span>
                     </label>
+
                     <input
                       type='date'
                       name='dueDate'
-                      min={today}
+                      min={editingId ? undefined : today}
                       value={taskForm.dueDate}
                       onChange={handleFormChange}
                       required
@@ -834,6 +1051,7 @@ const Tasks = () => {
 
                   <div className='tasks-form-group'>
                     <label>Priority</label>
+
                     <select
                       name='priority'
                       value={taskForm.priority}
@@ -848,6 +1066,7 @@ const Tasks = () => {
 
                 <div className='tasks-form-group'>
                   <label>Task Status</label>
+
                   <select
                     name='status'
                     value={taskForm.status}
@@ -895,8 +1114,8 @@ const Tasks = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onMouseDown={e => {
-              if (e.target === e.currentTarget && !isDeleting) {
+            onMouseDown={event => {
+              if (event.target === event.currentTarget && !isDeleting) {
                 setDeleteTarget(null)
               }
             }}
@@ -913,6 +1132,7 @@ const Tasks = () => {
               </div>
 
               <h2>Delete Task?</h2>
+
               <p>
                 Are you sure you want to delete{' '}
                 <strong>{deleteTarget.title}</strong>? This action cannot be
@@ -921,6 +1141,7 @@ const Tasks = () => {
 
               <div className='tasks-form-actions'>
                 <button
+                  type='button'
                   className='tasks-cancel-btn'
                   onClick={() => setDeleteTarget(null)}
                   disabled={isDeleting}
@@ -929,11 +1150,13 @@ const Tasks = () => {
                 </button>
 
                 <button
+                  type='button'
                   className='tasks-danger-btn'
                   onClick={handleDeleteTask}
                   disabled={isDeleting}
                 >
                   <Trash2 size={16} />
+
                   {isDeleting ? 'Deleting...' : 'Delete Task'}
                 </button>
               </div>
@@ -967,9 +1190,11 @@ const Tasks = () => {
               </div>
 
               <h2>{messageModal.title}</h2>
+
               <p>{messageModal.message}</p>
 
               <button
+                type='button'
                 className='tasks-submit-btn tasks-message-btn'
                 onClick={closeMessageModal}
               >

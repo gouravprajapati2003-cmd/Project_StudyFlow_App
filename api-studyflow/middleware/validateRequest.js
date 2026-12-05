@@ -8,13 +8,13 @@ const validateRequest = (req, res, next) => {
       success: false,
       message: 'Validation failed',
       errors: errors.array().map(error => ({
-        field: error.path,
+        field: error.path || error.param,
         message: error.msg
       }))
     })
   }
 
-  next()
+  return next()
 }
 
 module.exports = validateRequest

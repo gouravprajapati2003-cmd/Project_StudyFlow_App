@@ -5,6 +5,7 @@ const authMiddleware = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization
 
+    // Check authorization header
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return res.status(401).json({
         success: false,
@@ -12,10 +13,48 @@ const authMiddleware = async (req, res, next) => {
       })
     }
 
-    const token = authHeader.split(' ')[1]
+    const token = authHeader.slice(7).trim()
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET)
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication token required'
+      })
+    }
 
+    // Ensure JWT secret is configured
+    if (!process.env.JWT_SECRET) {
+      console.error('JWT_SECRET is not configured')
+
+      return res.status(500).json({
+        success: false,
+        message: 'Internal Server Error'
+      })
+    }
+
+    // Verify JWT
+    let decoded
+
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET, {
+        algorithms: ['HS256']
+      })
+    } catch (error) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or expired token'
+      })
+    }
+
+    // Validate required token claims
+    if (!decoded || typeof decoded.id !== 'string' || !decoded.id.trim()) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid authentication token'
+      })
+    }
+
+    // Find authenticated user
     const user = await User.findById(decoded.id)
 
     if (!user) {
@@ -33,6 +72,7 @@ const authMiddleware = async (req, res, next) => {
       })
     }
 
+    // Check account status
     if (user.status !== 'Active') {
       return res.status(403).json({
         success: false,
@@ -40,13 +80,17 @@ const authMiddleware = async (req, res, next) => {
       })
     }
 
+    // Attach authenticated user to request
     req.user = user
 
     next()
   } catch (error) {
-    return res.status(401).json({
+    // Database and unexpected server errors
+    console.error('Authentication Middleware Error:', error)
+
+    return res.status(500).json({
       success: false,
-      message: 'Invalid or expired token'
+      message: 'Internal Server Error'
     })
   }
 }

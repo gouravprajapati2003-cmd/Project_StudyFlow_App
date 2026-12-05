@@ -22,7 +22,12 @@ const userSchema = new mongoose.Schema(
       required: true,
       unique: true,
       lowercase: true,
-      trim: true
+      trim: true,
+      maxlength: 254,
+      match: [
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+        'Please provide a valid email address'
+      ]
     },
 
     mobileNumber: {
@@ -55,7 +60,8 @@ const userSchema = new mongoose.Schema(
 
     tokenVersion: {
       type: Number,
-      default: 0
+      default: 0,
+      min: 0
     },
 
     educationType: {
@@ -74,31 +80,36 @@ const userSchema = new mongoose.Schema(
     institution: {
       type: String,
       trim: true,
-      default: ''
+      default: '',
+      maxlength: 150
     },
 
     course: {
       type: String,
       trim: true,
-      default: ''
+      default: '',
+      maxlength: 100
     },
 
     className: {
       type: String,
       trim: true,
-      default: ''
+      default: '',
+      maxlength: 50
     },
 
     semester: {
       type: String,
       trim: true,
-      default: ''
+      default: '',
+      maxlength: 50
     },
 
     academicYear: {
       type: String,
       trim: true,
-      default: ''
+      default: '',
+      maxlength: 30
     },
 
     status: {

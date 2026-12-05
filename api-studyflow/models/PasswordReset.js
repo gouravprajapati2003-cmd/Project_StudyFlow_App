@@ -17,42 +17,75 @@ const passwordResetSchema = new mongoose.Schema(
     // Email OTP hash (SMS OTP is managed by Twilio)
     otpHash: {
       type: String,
-      select: false
+      select: false,
+      default: undefined
     },
 
-    otpExpiresAt: Date,
+    otpExpiresAt: {
+      type: Date,
+      default: undefined
+    },
 
     otpAttempts: {
       type: Number,
-      default: 0
+      default: 0,
+      min: 0,
+      max: 5,
+      validate: {
+        validator: Number.isInteger,
+        message: 'OTP attempts must be an integer'
+      }
     },
 
-    lastSentAt: Date,
+    lastSentAt: {
+      type: Date,
+      default: undefined
+    },
 
     otpVerified: {
       type: Boolean,
       default: false
     },
 
-    verifiedAt: Date,
-
-    resetTokenHash: {
-      type: String,
-      select: false
-    },
-
-    resetTokenExpiresAt: Date,
-    
-    resetProcessingUntil: {
+    verifiedAt: {
       type: Date,
       default: undefined
+    },
+
+    // Hashed password reset token
+    resetTokenHash: {
+      type: String,
+      select: false,
+      default: undefined
+    },
+
+    resetTokenExpiresAt: {
+      type: Date,
+      default: undefined
+    },
+
+    // Prevent simultaneous password reset requests
+    resetProcessingUntil: {
+      type: Date,
+      default: null
     }
   },
   {
-    timestamps: true
+    timestamps: true,
+    strict: true
   }
 )
 
+// One password reset record per user
 passwordResetSchema.index({ userId: 1 }, { unique: true })
+
+// Support expiry-based queries
+passwordResetSchema.index({
+  otpExpiresAt: 1
+})
+
+passwordResetSchema.index({
+  resetTokenExpiresAt: 1
+})
 
 module.exports = mongoose.model('PasswordReset', passwordResetSchema)

@@ -24,7 +24,8 @@ const authMiddleware = require('../middleware/authMiddleware')
 const upload = require('../middleware/uploadMiddleware')
 const authRateLimiter = require('../middleware/authRateLimiter')
 
-// Public Routes
+// PUBLIC ROUTES
+
 router.post(
   '/register',
   authRateLimiter,
@@ -41,29 +42,34 @@ router.post(
   loginUser
 )
 
-// Protected Routes
-router.get('/me', authMiddleware, getMyProfile)
+// ALL ROUTES BELOW REQUIRE AUTHENTICATION
 
+router.use(authMiddleware)
+
+// GET PROFILE
+router.get('/me', getMyProfile)
+
+// UPDATE PROFILE
 router.put(
   '/update-profile',
-  authMiddleware,
   updateProfileValidator,
   validateRequest,
   updateMyProfile
 )
 
+// UPLOAD PROFILE PHOTO
 router.put(
   '/upload-profile-photo',
-  authMiddleware,
   upload.single('profilePhoto'),
   uploadProfilePhoto
 )
 
-router.delete('/remove-profile-photo', authMiddleware, removeProfilePhoto)
+// REMOVE PROFILE PHOTO
+router.delete('/remove-profile-photo', removeProfilePhoto)
 
+// CHANGE PASSWORD
 router.put(
   '/change-password',
-  authMiddleware,
   changePasswordValidator,
   validateRequest,
   changePassword

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   CalendarDays,
@@ -8,8 +8,8 @@ import {
   TrendingUp,
   CalendarClock,
   CircleCheck,
-  Play,
-  Atom,
+  // Play,
+  // Atom,
   ClipboardList,
   Flag,
   ArrowUpRight,
@@ -17,14 +17,14 @@ import {
   AlertCircle,
   X,
   Sun,
-  Moon,
+ // Moon,
   Coffee,
   Dumbbell,
   Utensils,
   UserRound,
   BedDouble,
   CircleHelp,
-  Check,
+ // Check,
   ListTodo
 } from 'lucide-react'
 
@@ -198,6 +198,12 @@ const Dashboard = () => {
   const [error, setError] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
 
+  // Prevent duplicate API requests.
+  const requestInFlightRef = useRef(false)
+
+  // Track the last dashboard API request.
+  const lastRequestAtRef = useRef(0)
+
   const today = getLocalDate()
 
   const currentDate = new Date().toLocaleDateString('en-IN', {
@@ -218,8 +224,24 @@ const Dashboard = () => {
 
   const studentName = localStorage.getItem('userName') || 'Student'
 
+  // FETCH DASHBOARD DATA
   const fetchDashboardData = useCallback(
-    async (showLoader = true) => {
+    async (showLoader = true, force = false) => {
+      // Stop if another request is already running.
+      if (requestInFlightRef.current) {
+        return
+      }
+
+      const now = Date.now()
+
+      // Prevent repeated automatic requests within 30 seconds.
+      if (!force && now - lastRequestAtRef.current < 30 * 1000) {
+        return
+      }
+
+      requestInFlightRef.current = true
+      lastRequestAtRef.current = now
+
       try {
         if (showLoader) {
           setLoading(true)
@@ -252,6 +274,7 @@ const Dashboard = () => {
         setError(message)
         setModalOpen(true)
       } finally {
+        requestInFlightRef.current = false
         setLoading(false)
         setRefreshing(false)
       }
@@ -259,11 +282,14 @@ const Dashboard = () => {
     [today]
   )
 
+  // INITIAL LOAD + WINDOW FOCUS
   useEffect(() => {
-    fetchDashboardData()
+    // Initial request bypasses the cooldown.
+    fetchDashboardData(true, true)
 
     const handleFocus = () => {
-      fetchDashboardData(false)
+      // Automatic focus request follows the 30-second cooldown.
+      fetchDashboardData(false, false)
     }
 
     window.addEventListener('focus', handleFocus)
@@ -273,6 +299,7 @@ const Dashboard = () => {
     }
   }, [fetchDashboardData])
 
+  // DASHBOARD DATA
   const stats = dashboardData?.stats || {}
   const todayData = dashboardData?.today || {}
 
@@ -303,8 +330,9 @@ const Dashboard = () => {
     (todayData.completedSchedule || 0) +
     (todayData.completedRoutines || 0)
 
+  // SCHEDULE / ROUTINE CARD
   const renderScheduleCard = (item, index, isRoutine = false) => {
-    const Icon = getCategoryIcon(isRoutine ? item.category : item.category)
+    const Icon = getCategoryIcon(item.category)
 
     const status = isRoutine
       ? {
@@ -330,6 +358,7 @@ const Dashboard = () => {
           <div className='schedule-timeline-dot'>
             {item.completed ? <CircleCheck size={17} /> : <Icon size={16} />}
           </div>
+
           {index !==
             (isRoutine
               ? todayRoutines.length - 1
@@ -349,6 +378,7 @@ const Dashboard = () => {
 
           <div className='schedule-info'>
             <h3>{item.title}</h3>
+
             <p>
               {isRoutine
                 ? item.description || item.category
@@ -430,7 +460,7 @@ const Dashboard = () => {
                   <button
                     type='button'
                     className='dashboard-refresh-btn'
-                    onClick={() => fetchDashboardData(false)}
+                    onClick={() => fetchDashboardData(false, true)}
                     disabled={refreshing}
                     title='Refresh dashboard'
                   >
@@ -438,6 +468,7 @@ const Dashboard = () => {
                       size={16}
                       className={refreshing ? 'refresh-spinning' : ''}
                     />
+
                     <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
                   </button>
                 </div>
@@ -453,6 +484,7 @@ const Dashboard = () => {
                       <div className='dashboard-stat-icon'>
                         <BookOpen size={21} />
                       </div>
+
                       <span className='dashboard-stat-tag'>Subjects</span>
                     </div>
 
@@ -477,12 +509,14 @@ const Dashboard = () => {
                       <div className='dashboard-stat-icon'>
                         <Clock3 size={21} />
                       </div>
+
                       <span className='dashboard-stat-tag'>This Week</span>
                     </div>
 
                     <h3>
                       {studyHours} <small>hrs</small>
                     </h3>
+
                     <p>Total Study Hours</p>
 
                     <div className='dashboard-stat-footer'>
@@ -500,6 +534,7 @@ const Dashboard = () => {
                       <div className='dashboard-stat-icon'>
                         <CheckCircle2 size={21} />
                       </div>
+
                       <span className='dashboard-stat-tag'>Tasks</span>
                     </div>
 
@@ -524,6 +559,7 @@ const Dashboard = () => {
                       <div className='dashboard-stat-icon'>
                         <TrendingUp size={21} />
                       </div>
+
                       <span className='dashboard-stat-tag'>Today</span>
                     </div>
 
@@ -531,6 +567,7 @@ const Dashboard = () => {
                       {productivity}
                       <small>%</small>
                     </h3>
+
                     <p>Productivity Score</p>
 
                     <div className='dashboard-stat-footer'>
@@ -555,6 +592,7 @@ const Dashboard = () => {
 
                   <div className='schedule-count'>
                     <CalendarClock size={16} />
+
                     <span>
                       {todaySchedule.length}{' '}
                       {todaySchedule.length === 1 ? 'Session' : 'Sessions'}
@@ -592,6 +630,7 @@ const Dashboard = () => {
 
                   <div className='schedule-count'>
                     <CheckCircle2 size={16} />
+
                     <span>
                       {todayData.completedRoutines || 0}/{todayRoutines.length}{' '}
                       Done
@@ -629,6 +668,7 @@ const Dashboard = () => {
 
                   <div className='tasks-total'>
                     <ClipboardList size={16} />
+
                     <span>
                       {upcomingTasks.length}{' '}
                       {upcomingTasks.length === 1 ? 'Task' : 'Tasks'}
@@ -782,6 +822,7 @@ const Dashboard = () => {
                     <strong>
                       Most Productive Day: {mostProductiveDay.day}
                     </strong>
+
                     <p>
                       {mostProductiveDay.hours > 0
                         ? `You studied for ${mostProductiveDay.hours} hours on your most productive day.`
@@ -826,6 +867,7 @@ const Dashboard = () => {
                         : 0}
                       %
                     </strong>
+
                     <span>Completion</span>
                   </div>
                 </div>
@@ -866,7 +908,7 @@ const Dashboard = () => {
             <button
               type='button'
               className='dashboard-modal-retry'
-              onClick={() => fetchDashboardData()}
+              onClick={() => fetchDashboardData(true, true)}
               disabled={loading}
             >
               <RefreshCw size={16} />

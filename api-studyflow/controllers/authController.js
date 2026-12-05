@@ -2,6 +2,20 @@ const User = require('../models/User')
 const generateToken = require('../utils/generateToken')
 const cloudinary = require('../config/cloudinary')
 
+// Common helpers
+const isString = value => typeof value === 'string'
+
+const normalizeString = value => (isString(value) ? value.trim() : '')
+
+const sendServerError = (res, message, error) => {
+  console.error(message, error)
+
+  return res.status(500).json({
+    success: false,
+    message: process.env.NODE_ENV === 'development' ? error.message : message
+  })
+}
+
 // REGISTER STUDENT
 const registerUser = async (req, res) => {
   try {
@@ -14,17 +28,31 @@ const registerUser = async (req, res) => {
       mobileNumber
     } = req.body
 
-    if (!firstName || !email || !password) {
+    if (
+      !isString(firstName) ||
+      !isString(email) ||
+      !isString(password) ||
+      !firstName.trim() ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: 'First name, email and password are required'
       })
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (lastName !== undefined && !isString(lastName)) {
       return res.status(400).json({
         success: false,
-        message: 'Please enter a valid email address'
+        message: 'Invalid last name'
+      })
+    }
+
+    if (mobileNumber !== undefined && !isString(mobileNumber)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid mobile number'
       })
     }
 
@@ -35,7 +63,59 @@ const registerUser = async (req, res) => {
       })
     }
 
-    const normalizedEmail = email.toLowerCase().trim()
+    if (password.length > 128) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password cannot exceed 128 characters'
+      })
+    }
+
+    const normalizedEmail = email.trim().toLowerCase()
+
+    if (
+      normalizedEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid email address'
+      })
+    }
+
+    if (firstName.trim().length > 50) {
+      return res.status(400).json({
+        success: false,
+        message: 'First name cannot exceed 50 characters'
+      })
+    }
+
+    if (lastName && lastName.trim().length > 50) {
+      return res.status(400).json({
+        success: false,
+        message: 'Last name cannot exceed 50 characters'
+      })
+    }
+
+    const normalizedMobile = normalizeString(mobileNumber)
+
+    const allowedEducationTypes = [
+      'School',
+      'College',
+      'University',
+      'Coaching',
+      'Competitive Exam',
+      'Self Study'
+    ]
+
+    if (
+      educationType !== undefined &&
+      !allowedEducationTypes.includes(educationType)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid education type'
+      })
+    }
 
     const existingUser = await User.findOne({
       email: normalizedEmail
@@ -50,16 +130,16 @@ const registerUser = async (req, res) => {
 
     const user = await User.create({
       firstName: firstName.trim(),
-      lastName: lastName?.trim() || '',
+      lastName: normalizeString(lastName),
       email: normalizedEmail,
-      mobileNumber: mobileNumber?.trim() || '',
+      mobileNumber: normalizedMobile,
       password,
       educationType
     })
 
     const token = generateToken(user)
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       message: 'Registration successful',
       token,
@@ -81,11 +161,7 @@ const registerUser = async (req, res) => {
       })
     }
 
-    res.status(500).json({
-      success: false,
-      message: 'Registration failed',
-      error: error.message
-    })
+    return sendServerError(res, 'Registration failed', error)
   }
 }
 
@@ -94,15 +170,24 @@ const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body
 
-    if (!email || !password) {
+    if (!isString(email) || !isString(password) || !email.trim() || !password) {
       return res.status(400).json({
         success: false,
         message: 'Email and password are required'
       })
     }
 
+    if (password.length > 128) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid email or password'
+      })
+    }
+
+    const normalizedEmail = email.trim().toLowerCase()
+
     const user = await User.findOne({
-      email: email.toLowerCase().trim()
+      email: normalizedEmail
     }).select('+password')
 
     if (!user) {
@@ -130,7 +215,7 @@ const loginUser = async (req, res) => {
 
     const token = generateToken(user)
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Login successful',
       token,
@@ -145,11 +230,7 @@ const loginUser = async (req, res) => {
       }
     })
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Login failed',
-      error: error.message
-    })
+    return sendServerError(res, 'Login failed', error)
   }
 }
 
@@ -158,7 +239,7 @@ const getMyProfile = async (req, res) => {
   try {
     const user = req.user
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Profile fetched successfully',
       user: {
@@ -179,10 +260,7 @@ const getMyProfile = async (req, res) => {
       }
     })
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Unable to fetch profile'
-    })
+    return sendServerError(res, 'Unable to fetch profile', error)
   }
 }
 
@@ -210,25 +288,57 @@ const updateMyProfile = async (req, res) => {
       'Self Study'
     ]
 
+    const stringFields = {
+      firstName: 50,
+      lastName: 50,
+      mobileNumber: 20,
+      institution: 150,
+      course: 100,
+      className: 50,
+      semester: 50,
+      academicYear: 30
+    }
+
+    const inputFields = {
+      firstName,
+      lastName,
+      mobileNumber,
+      institution,
+      course,
+      className,
+      semester,
+      academicYear
+    }
+
     const updateFields = {}
 
-    if (firstName !== undefined) {
-      if (!firstName.trim()) {
+    for (const [field, value] of Object.entries(inputFields)) {
+      if (value === undefined) continue
+
+      if (!isString(value)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid ${field}`
+        })
+      }
+
+      const normalizedValue = value.trim()
+
+      if (normalizedValue.length > stringFields[field]) {
+        return res.status(400).json({
+          success: false,
+          message: `${field} cannot exceed ${stringFields[field]} characters`
+        })
+      }
+
+      if (field === 'firstName' && !normalizedValue) {
         return res.status(400).json({
           success: false,
           message: 'First name cannot be empty'
         })
       }
 
-      updateFields.firstName = firstName.trim()
-    }
-
-    if (lastName !== undefined) {
-      updateFields.lastName = lastName.trim()
-    }
-
-    if (mobileNumber !== undefined) {
-      updateFields.mobileNumber = mobileNumber.trim()
+      updateFields[field] = normalizedValue
     }
 
     if (educationType !== undefined) {
@@ -242,24 +352,12 @@ const updateMyProfile = async (req, res) => {
       updateFields.educationType = educationType
     }
 
-    if (institution !== undefined) {
-      updateFields.institution = institution.trim()
-    }
-
-    if (course !== undefined) {
-      updateFields.course = course.trim()
-    }
-
-    if (className !== undefined) {
-      updateFields.className = className.trim()
-    }
-
-    if (semester !== undefined) {
-      updateFields.semester = semester.trim()
-    }
-
-    if (academicYear !== undefined) {
-      updateFields.academicYear = academicYear.trim()
+    // Reset verification when mobile number changes
+    if (
+      updateFields.mobileNumber !== undefined &&
+      updateFields.mobileNumber !== req.user.mobileNumber
+    ) {
+      updateFields.mobileNumberVerified = false
     }
 
     if (Object.keys(updateFields).length === 0) {
@@ -285,7 +383,7 @@ const updateMyProfile = async (req, res) => {
       })
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Profile updated successfully',
       user: {
@@ -305,11 +403,14 @@ const updateMyProfile = async (req, res) => {
       }
     })
   } catch (error) {
-    res.status(error.name === 'ValidationError' ? 400 : 500).json({
-      success: false,
-      message: 'Profile update failed',
-      error: error.message
-    })
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid profile information'
+      })
+    }
+
+    return sendServerError(res, 'Profile update failed', error)
   }
 }
 
@@ -318,10 +419,17 @@ const uploadProfilePhoto = async (req, res) => {
   let uploadedPublicId = ''
 
   try {
-    if (!req.file) {
+    if (!req.file || !req.file.buffer || !req.file.buffer.length) {
       return res.status(400).json({
         success: false,
         message: 'Please select a profile image'
+      })
+    }
+
+    if (!req.file.mimetype?.startsWith('image/')) {
+      return res.status(400).json({
+        success: false,
+        message: 'Only image files are allowed'
       })
     }
 
@@ -338,10 +446,18 @@ const uploadProfilePhoto = async (req, res) => {
       const stream = cloudinary.uploader.upload_stream(
         {
           folder: 'studyflow/profile-photos',
-          resource_type: 'image'
+          resource_type: 'image',
+          transformation: [
+            { width: 500, height: 500, crop: 'limit' },
+            { quality: 'auto', fetch_format: 'auto' }
+          ]
         },
         (error, result) => {
           if (error) return reject(error)
+          if (!result?.public_id || !result?.secure_url) {
+            return reject(new Error('Invalid Cloudinary upload response'))
+          }
+
           resolve(result)
         }
       )
@@ -358,6 +474,8 @@ const uploadProfilePhoto = async (req, res) => {
 
     await user.save()
 
+    uploadedPublicId = ''
+
     if (oldPublicId) {
       try {
         await cloudinary.uploader.destroy(oldPublicId)
@@ -366,7 +484,7 @@ const uploadProfilePhoto = async (req, res) => {
       }
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Profile photo uploaded successfully',
       profilePhoto: user.profilePhoto
@@ -380,14 +498,11 @@ const uploadProfilePhoto = async (req, res) => {
       }
     }
 
-    res.status(500).json({
-      success: false,
-      message: 'Profile photo upload failed',
-      error: error.message
-    })
+    return sendServerError(res, 'Profile photo upload failed', error)
   }
 }
 
+// REMOVE PROFILE PHOTO
 const removeProfilePhoto = async (req, res) => {
   try {
     const user = await User.findById(req.user._id)
@@ -401,18 +516,16 @@ const removeProfilePhoto = async (req, res) => {
 
     const oldPublicId = user.profilePhotoPublicId
 
-    // Database se photo details remove karo
     user.profilePhoto = ''
     user.profilePhotoPublicId = ''
 
     await user.save()
 
-    // Cloudinary se old image delete karo
     if (oldPublicId) {
       try {
         await cloudinary.uploader.destroy(oldPublicId)
-      } catch (error) {
-        console.error('Cloudinary photo deletion failed:', error.message)
+      } catch (deleteError) {
+        console.error('Cloudinary photo deletion failed:', deleteError.message)
       }
     }
 
@@ -422,11 +535,7 @@ const removeProfilePhoto = async (req, res) => {
       profilePhoto: ''
     })
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: 'Unable to remove profile photo',
-      error: error.message
-    })
+    return sendServerError(res, 'Unable to remove profile photo', error)
   }
 }
 
@@ -435,10 +544,28 @@ const changePassword = async (req, res) => {
   try {
     const { currentPassword, newPassword, confirmNewPassword } = req.body
 
-    if (!currentPassword || !newPassword || !confirmNewPassword) {
+    if (
+      !isString(currentPassword) ||
+      !isString(newPassword) ||
+      !isString(confirmNewPassword) ||
+      !currentPassword ||
+      !newPassword ||
+      !confirmNewPassword
+    ) {
       return res.status(400).json({
         success: false,
         message: 'All password fields are required'
+      })
+    }
+
+    if (
+      currentPassword.length > 128 ||
+      newPassword.length > 128 ||
+      confirmNewPassword.length > 128
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password cannot exceed 128 characters'
       })
     }
 
@@ -488,16 +615,13 @@ const changePassword = async (req, res) => {
 
     const token = generateToken(user)
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Password changed successfully',
       token
     })
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Password change failed'
-    })
+    return sendServerError(res, 'Password change failed', error)
   }
 }
 

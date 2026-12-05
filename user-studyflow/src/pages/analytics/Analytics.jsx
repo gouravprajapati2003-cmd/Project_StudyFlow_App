@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useTheme } from '../../context/ThemeContext'
+
 import {
   BarChart3,
   Clock3,
@@ -26,36 +27,77 @@ import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
 import '../../styles/Analytics.css'
 
+const DAY_NAMES = [
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday'
+]
+
+// Get local date in YYYY-MM-DD format.
 const getLocalDate = (date = new Date()) => {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
+
   return `${year}-${month}-${day}`
 }
 
+// Safely convert date values to local Date objects.
 const parseDate = value => {
   if (!value) return null
 
   if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null
+
     return new Date(value.getFullYear(), value.getMonth(), value.getDate())
   }
 
-  const parts = String(value).slice(0, 10).split('-')
-  if (parts.length !== 3) return null
+  const dateString = String(value).slice(0, 10)
 
-  const date = new Date(
-    Number(parts[0]),
-    Number(parts[1]) - 1,
-    Number(parts[2])
-  )
+  const match = dateString.match(/^(\d{4})-(\d{2})-(\d{2})$/)
 
-  return Number.isNaN(date.getTime()) ? null : date
+  if (!match) return null
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+
+  const date = new Date(year, month - 1, day)
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null
+  }
+
+  return date
+}
+
+const getDateString = value => {
+  if (!value) return ''
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : getLocalDate(value)
+  }
+
+  if (typeof value === 'string') {
+    return value.slice(0, 10)
+  }
+
+  return ''
 }
 
 const getWeekStart = date => {
   const result = new Date(date)
   result.setHours(0, 0, 0, 0)
   result.setDate(result.getDate() - ((result.getDay() + 6) % 7))
+
   return result
 }
 
@@ -65,17 +107,19 @@ const getWeekDates = date => {
   return Array.from({ length: 7 }, (_, index) => {
     const current = new Date(start)
     current.setDate(start.getDate() + index)
+
     return current
   })
 }
 
-// Supports common API response formats.
-const extractArray = response => {
+// Extract arrays from supported API response formats.
+const extractArray = (response, preferredKeys = []) => {
   const body = response?.data
 
   if (Array.isArray(body)) return body
 
-  const possibleKeys = [
+  const keys = [
+    ...preferredKeys,
     'data',
     'schedule',
     'schedules',
@@ -84,130 +128,203 @@ const extractArray = response => {
     'items'
   ]
 
-  for (const key of possibleKeys) {
-    if (Array.isArray(body?.[key])) return body[key]
+  for (const key of keys) {
+    if (Array.isArray(body?.[key])) {
+      return body[key]
+    }
   }
 
-  for (const key of possibleKeys) {
-    if (Array.isArray(body?.data?.[key])) return body.data[key]
+  for (const key of keys) {
+    if (Array.isArray(body?.data?.[key])) {
+      return body.data[key]
+    }
   }
 
-  return []
+  throw new Error('Invalid analytics data received from server.')
 }
 
+// Convert HH:mm into minutes.
+const timeToMinutes = value => {
+  if (typeof value !== 'string') return null
+
+  const match = value.match(/^(\d{1,2}):(\d{2})$/)
+
+  if (!match) return null
+
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return null
+  }
+
+  return hours * 60 + minutes
+}
+
+// Calculate activity duration in hours.
 const getDuration = item => {
   const start = item.startTime || item.start || item.from
+
   const end = item.endTime || item.end || item.to
 
-  if (!start || !end) {
-    return Number(item.duration || item.durationMinutes || 0) / 60
+  if (start && end) {
+    const startMinutes = timeToMinutes(start)
+    const endMinutes = timeToMinutes(end)
+
+    if (startMinutes === null || endMinutes === null) {
+      return 0
+    }
+
+    let difference = endMinutes - startMinutes
+
+    // Support activities crossing midnight.
+    if (difference < 0) {
+      difference += 24 * 60
+    }
+
+    // Ignore invalid or zero-length activities.
+    if (difference <= 0) return 0
+
+    return difference / 60
   }
 
-  const toMinutes = time => {
-    const [hours, minutes] = String(time).split(':').map(Number)
-    return hours * 60 + (minutes || 0)
+  const duration = Number(item.durationMinutes ?? item.duration ?? 0)
+
+  if (!Number.isFinite(duration) || duration <= 0) {
+    return 0
   }
 
-  const difference = toMinutes(end) - toMinutes(start)
-  return difference > 0 ? difference / 60 : 0
+  // Duration fields without start/end times are treated as minutes.
+  return duration / 60
 }
 
+// Normalize activity categories.
 const getCategory = item => {
   const category = String(
     item.category || item.type || item.activityType || 'Other'
   ).toLowerCase()
 
-  if (category.includes('study') || category.includes('learn')) return 'Study'
-  if (category.includes('exercise') || category.includes('health'))
+  if (
+    category.includes('study') ||
+    category.includes('learn') ||
+    category.includes('academic')
+  ) {
+    return 'Study'
+  }
+
+  if (
+    category.includes('exercise') ||
+    category.includes('health') ||
+    category.includes('workout')
+  ) {
     return 'Exercise'
+  }
+
   if (category.includes('break')) return 'Break'
+
   if (category.includes('sleep')) return 'Sleep'
-  if (category.includes('meal') || category.includes('food')) return 'Meals'
+
+  if (category.includes('meal') || category.includes('food')) {
+    return 'Meals'
+  }
+
   if (category.includes('personal')) return 'Personal'
 
   return 'Other'
 }
 
-const getDateValue = item =>
-  item.date || item.activityDate || item.startDate || item.day || ''
+const getDateValue = item => {
+  return item.date || item.activityDate || item.startDate || item.day || ''
+}
 
-const getRepeatDays = item =>
-  item.days || item.repeatDays || item.selectedDays || item.weekdays || []
+const getRepeatDays = item => {
+  const days =
+    item.days || item.repeatDays || item.selectedDays || item.weekdays || []
 
-const occursOnDate = (item, date) => {
-  const dateKey = getLocalDate(date)
+  return Array.isArray(days) ? days : []
+}
 
-  // Daily Routine uses selected weekday numbers (Sunday = 0).
-  if (item.source === 'routine') {
-    const days = getRepeatDays(item)
-
-    if (!Array.isArray(days) || !days.length) return false
-
-    return days.some(day => {
-      const value = String(day).toLowerCase()
-      const dayNames = [
-        'sunday',
-        'monday',
-        'tuesday',
-        'wednesday',
-        'thursday',
-        'friday',
-        'saturday'
-      ]
-
-      return (
-        Number(day) === date.getDay() ||
-        value === dayNames[date.getDay()] ||
-        value.slice(0, 3) === dayNames[date.getDay()].slice(0, 3)
-      )
-    })
+const matchesWeekday = (days, date) => {
+  if (!Array.isArray(days) || !days.length) {
+    return false
   }
 
+  const currentDay = date.getDay()
+  const currentDayName = DAY_NAMES[currentDay]
+
+  return days.some(day => {
+    const value = String(day).toLowerCase().trim()
+
+    return (
+      Number(day) === currentDay ||
+      value === currentDayName ||
+      value === currentDayName.slice(0, 3)
+    )
+  })
+}
+
+// Check whether an activity occurs on a particular date.
+const occursOnDate = (item, date) => {
+  if (!item || !(date instanceof Date)) return false
+
+  const dateKey = getLocalDate(date)
   const itemDate = parseDate(getDateValue(item))
-  const repeat = String(item.repeat || item.repeatType || 'Once').toLowerCase()
 
-  if (repeat === 'daily') return true
+  const startDate = parseDate(
+    item.startDate || item.createdDate || getDateValue(item)
+  )
 
-  if (repeat === 'weekly') {
+  const endDate = parseDate(item.endDate || item.repeatUntil || item.until)
+
+  // Do not count activities outside their configured date range.
+  if (startDate && date < startDate) return false
+  if (endDate && date > endDate) return false
+
+  // Daily Routine uses selected weekday numbers:
+  // Sunday = 0, Monday = 1 ... Saturday = 6.
+  if (item.source === 'routine') {
+    return matchesWeekday(getRepeatDays(item), date)
+  }
+
+  const repeat = String(
+    item.repeat || item.repeatType || item.recurrence || 'Once'
+  ).toLowerCase()
+
+  if (repeat === 'daily') {
+    return true
+  }
+
+  if (repeat === 'weekly' || repeat === 'every week') {
     const days = getRepeatDays(item)
 
-    if (Array.isArray(days) && days.length) {
-      const dayNames = [
-        'sunday',
-        'monday',
-        'tuesday',
-        'wednesday',
-        'thursday',
-        'friday',
-        'saturday'
-      ]
-
-      return days.some(day => {
-        const value = String(day).toLowerCase()
-
-        return (
-          value === dayNames[date.getDay()] ||
-          value.slice(0, 3) === dayNames[date.getDay()].slice(0, 3) ||
-          Number(day) === date.getDay()
-        )
-      })
+    if (days.length) {
+      return matchesWeekday(days, date)
     }
 
     return itemDate ? itemDate.getDay() === date.getDay() : false
   }
 
-  return getDateValue(item).slice(0, 10) === dateKey
-}
-
-const isCompleted = (item, date) => {
-  const dateKey = getLocalDate(date)
-  const completedDates = item.completedDates || item.completedOn || []
-
-  if (Array.isArray(completedDates) && completedDates.includes(dateKey)) {
-    return true
+  if (repeat === 'monthly' || repeat === 'every month') {
+    return itemDate ? itemDate.getDate() === date.getDate() : false
   }
 
-  if (
+  // One-time activity.
+  return getDateString(getDateValue(item)) === dateKey
+}
+
+// Check completion for a particular date.
+const isCompleted = (item, date) => {
+  if (!item) return false
+
+  const dateKey = getLocalDate(date)
+
+  const completedDates = item.completedDates || item.completedOn || []
+
+  if (Array.isArray(completedDates)) {
+    if (completedDates.some(value => getDateString(value) === dateKey)) {
+      return true
+    }
+  } else if (
     completedDates &&
     typeof completedDates === 'object' &&
     completedDates[dateKey]
@@ -215,13 +332,29 @@ const isCompleted = (item, date) => {
     return true
   }
 
-  return item.completed === true || item.isCompleted === true
+  // Daily Routine completion is date-specific.
+  // Do not use a global completed flag for recurring routines.
+  if (item.source === 'routine') {
+    return false
+  }
+
+  return (
+    item.completed === true ||
+    item.isCompleted === true ||
+    item.status === 'Completed'
+  )
 }
 
 const getHoursLabel = hours => {
-  if (!hours) return '0 min'
-  if (hours < 1) return `${Math.round(hours * 60)} min`
-  return `${Number(hours.toFixed(1))} hrs`
+  const value = Number(hours) || 0
+
+  if (value <= 0) return '0 min'
+
+  if (value < 1) {
+    return `${Math.round(value * 60)} min`
+  }
+
+  return `${Number(value.toFixed(1))} hrs`
 }
 
 const categoryConfig = {
@@ -234,6 +367,23 @@ const categoryConfig = {
   Other: { icon: Activity, color: '#9295A3' }
 }
 
+// Resolve account identity to prevent stale responses after account changes.
+const getAccountKey = () => {
+  try {
+    const storedUser = JSON.parse(localStorage.getItem('userData') || '{}')
+
+    const user = storedUser.user || storedUser.data?.user || storedUser
+
+    const userId = user._id || user.id || user.userId
+
+    if (userId) return String(userId)
+  } catch {
+    // Fall back to the active authentication token.
+  }
+
+  return localStorage.getItem('userToken') || 'guest'
+}
+
 const Analytics = () => {
   const { activeTheme } = useTheme()
 
@@ -242,10 +392,37 @@ const Analytics = () => {
 
   const [schedule, setSchedule] = useState([])
   const [routines, setRoutines] = useState([])
+
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
+  const [accountKey, setAccountKey] = useState(getAccountKey)
+
+  const requestIdRef = useRef(0)
+
+  // Listen for account changes in another browser tab.
+  useEffect(() => {
+    const handleStorageChange = event => {
+      if (
+        event.key === null ||
+        event.key === 'userData' ||
+        event.key === 'userToken'
+      ) {
+        setAccountKey(getAccountKey())
+      }
+    }
+
+    window.addEventListener('storage', handleStorageChange)
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange)
+    }
+  }, [])
+
   const fetchAnalyticsData = useCallback(async () => {
+    const currentRequestId = ++requestIdRef.current
+    const requestedAccount = accountKey
+
     setLoading(true)
     setLoadError('')
 
@@ -255,34 +432,85 @@ const Analytics = () => {
         API.get('/daily-routines')
       ])
 
-      setSchedule(extractArray(scheduleResponse))
-      setRoutines(extractArray(routineResponse))
+      const scheduleItems = extractArray(scheduleResponse, [
+        'schedule',
+        'schedules',
+        'activities'
+      ])
+
+      const routineItems = extractArray(routineResponse, [
+        'routines',
+        'dailyRoutines'
+      ])
+
+      // Ignore responses belonging to an old account or request.
+      if (
+        currentRequestId !== requestIdRef.current ||
+        requestedAccount !== getAccountKey()
+      ) {
+        return
+      }
+
+      setSchedule(scheduleItems)
+      setRoutines(routineItems)
     } catch (error) {
       console.error('Analytics data loading error:', error)
 
+      if (
+        currentRequestId !== requestIdRef.current ||
+        requestedAccount !== getAccountKey()
+      ) {
+        return
+      }
+
       setLoadError(
         error.response?.data?.message ||
+          error.message ||
           'Unable to load your analytics data. Please try again.'
       )
     } finally {
-      setLoading(false)
+      if (
+        currentRequestId === requestIdRef.current &&
+        requestedAccount === getAccountKey()
+      ) {
+        setLoading(false)
+      }
     }
-  }, [])
+  }, [accountKey])
 
   useEffect(() => {
+    // Clear old account data immediately.
+    setSchedule([])
+    setRoutines([])
+    setLoading(true)
+    setLoadError('')
+
     fetchAnalyticsData()
+
+    return () => {
+      requestIdRef.current += 1
+    }
   }, [fetchAnalyticsData])
 
   const weekDates = useMemo(() => {
     const current = new Date()
+
     current.setDate(current.getDate() + weekOffset * 7)
+
     return getWeekDates(current)
   }, [weekOffset])
 
   const analytics = useMemo(() => {
     const allItems = [
-      ...schedule.map(item => ({ ...item, source: 'schedule' })),
-      ...routines.map(item => ({ ...item, source: 'routine' }))
+      ...schedule.map(item => ({
+        ...item,
+        source: 'schedule'
+      })),
+
+      ...routines.map(item => ({
+        ...item,
+        source: 'routine'
+      }))
     ]
 
     const dailyData = weekDates.map(date => {
@@ -304,10 +532,15 @@ const Analytics = () => {
       return {
         date,
         key: getLocalDate(date),
-        day: date.toLocaleDateString('en-US', { weekday: 'short' }),
+
+        day: date.toLocaleDateString('en-US', {
+          weekday: 'short'
+        }),
+
         studyHours,
         totalActivities: activities.length,
         completed,
+
         completionRate: activities.length
           ? Math.round((completed / activities.length) * 100)
           : 0
@@ -340,24 +573,28 @@ const Analytics = () => {
     const categoryTotals = Object.keys(categoryConfig)
       .map(category => {
         const hours = weekDates.reduce((total, date) => {
-          return (
-            total +
-            allItems
-              .filter(
-                item =>
-                  occursOnDate(item, date) && getCategory(item) === category
-              )
-              .reduce((sum, item) => sum + getDuration(item), 0)
-          )
+          const categoryHours = allItems
+            .filter(
+              item => occursOnDate(item, date) && getCategory(item) === category
+            )
+            .reduce((sum, item) => sum + getDuration(item), 0)
+
+          return total + categoryHours
         }, 0)
 
-        return { category, hours, ...categoryConfig[category] }
+        return {
+          category,
+          hours,
+          ...categoryConfig[category]
+        }
       })
       .filter(item => item.hours > 0)
 
     const todayKey = getLocalDate(new Date())
+
     const todayData = dailyData.find(day => day.key === todayKey)
 
+    // Previous week comparison.
     const previousDates = getWeekDates(
       new Date(
         weekDates[0].getFullYear(),
@@ -367,14 +604,13 @@ const Analytics = () => {
     )
 
     const previousWeekStudyHours = previousDates.reduce((total, date) => {
-      return (
-        total +
-        allItems
-          .filter(
-            item => occursOnDate(item, date) && getCategory(item) === 'Study'
-          )
-          .reduce((sum, item) => sum + getDuration(item), 0)
-      )
+      const hours = allItems
+        .filter(
+          item => occursOnDate(item, date) && getCategory(item) === 'Study'
+        )
+        .reduce((sum, item) => sum + getDuration(item), 0)
+
+      return total + hours
     }, 0)
 
     const weeklyChange =
@@ -429,10 +665,7 @@ const Analytics = () => {
       />
 
       <div className='analytics-main'>
-        <DashboardNavbar
-          setSidebarOpen={setSidebarOpen}
-          studentName='Student'
-        />
+        <DashboardNavbar openSidebar={() => setSidebarOpen(true)} />
 
         <main className='analytics-content'>
           <motion.div
@@ -454,6 +687,7 @@ const Analytics = () => {
 
             <div className='analytics-week-navigation'>
               <button
+                type='button'
                 onClick={() => setWeekOffset(value => value - 1)}
                 aria-label='Previous week'
               >
@@ -463,6 +697,7 @@ const Analytics = () => {
               <span>{weekLabel}</span>
 
               <button
+                type='button'
                 onClick={() => setWeekOffset(value => value + 1)}
                 aria-label='Next week'
                 disabled={isCurrentWeek}
@@ -475,15 +710,21 @@ const Analytics = () => {
           {loading ? (
             <div className='analytics-empty-state'>
               <RefreshCw size={30} className='analytics-loading-icon' />
+
               <strong>Loading your analytics...</strong>
+
               <p>Fetching your schedule and daily routine data.</p>
             </div>
           ) : loadError ? (
             <div className='analytics-empty-state'>
               <Activity size={30} />
+
               <strong>Analytics data unavailable</strong>
+
               <p>{loadError}</p>
+
               <button
+                type='button'
                 className='analytics-retry-button'
                 onClick={fetchAnalyticsData}
               >
@@ -493,6 +734,7 @@ const Analytics = () => {
             </div>
           ) : (
             <>
+              {/* STATISTICS */}
               <section className='analytics-stats-grid'>
                 <motion.div
                   className='analytics-stat-card'
@@ -501,8 +743,11 @@ const Analytics = () => {
                   <div className='analytics-stat-icon coral'>
                     <Clock3 size={22} />
                   </div>
+
                   <span>Total study time</span>
+
                   <h2>{getHoursLabel(analytics.totalStudyHours)}</h2>
+
                   <small>This week's study hours</small>
                 </motion.div>
 
@@ -513,11 +758,14 @@ const Analytics = () => {
                   <div className='analytics-stat-icon teal'>
                     <CheckCircle2 size={22} />
                   </div>
+
                   <span>Activities completed</span>
+
                   <h2>
                     {analytics.completedActivities}
                     <small> / {analytics.totalActivities}</small>
                   </h2>
+
                   <small>Based on your planner</small>
                 </motion.div>
 
@@ -528,8 +776,11 @@ const Analytics = () => {
                   <div className='analytics-stat-icon purple'>
                     <Target size={22} />
                   </div>
+
                   <span>Completion rate</span>
+
                   <h2>{analytics.completionRate}%</h2>
+
                   <small>Weekly activity completion</small>
                 </motion.div>
 
@@ -540,12 +791,15 @@ const Analytics = () => {
                   <div className='analytics-stat-icon gold'>
                     <Flame size={22} />
                   </div>
+
                   <span>Most productive day</span>
+
                   <h2>
                     {analytics.productiveDay?.studyHours > 0
                       ? analytics.productiveDay.day
                       : '—'}
                   </h2>
+
                   <small>
                     {analytics.productiveDay?.studyHours > 0
                       ? `${getHoursLabel(
@@ -556,6 +810,7 @@ const Analytics = () => {
                 </motion.div>
               </section>
 
+              {/* WEEKLY CHART AND PERFORMANCE */}
               <section className='analytics-main-grid'>
                 <motion.div
                   className='analytics-panel weekly-chart-panel'
@@ -567,6 +822,7 @@ const Analytics = () => {
                       <h3>Weekly Study Hours</h3>
                       <p>Your study activity from Monday to Sunday</p>
                     </div>
+
                     <div className='analytics-panel-icon'>
                       <BarChart3 size={21} />
                     </div>
@@ -632,6 +888,7 @@ const Analytics = () => {
                     <span>
                       <i /> Study hours
                     </span>
+
                     <strong>
                       {getHoursLabel(analytics.totalStudyHours)} total
                     </strong>
@@ -649,6 +906,7 @@ const Analytics = () => {
                       <h3>Daily Performance</h3>
                       <p>Completed activities each day</p>
                     </div>
+
                     <Activity size={21} className='panel-heading-icon' />
                   </div>
 
@@ -656,12 +914,16 @@ const Analytics = () => {
                     {analytics.dailyData.map(day => (
                       <div className='performance-row' key={day.key}>
                         <span className='performance-day'>{day.day}</span>
+
                         <div className='performance-track'>
                           <div
                             className='performance-fill'
-                            style={{ width: `${day.completionRate}%` }}
+                            style={{
+                              width: `${day.completionRate}%`
+                            }}
                           />
                         </div>
+
                         <strong>{day.completionRate}%</strong>
                       </div>
                     ))}
@@ -672,6 +934,7 @@ const Analytics = () => {
                       <strong>{analytics.completionRate}%</strong>
                       <span>Weekly average</span>
                     </div>
+
                     <div className='performance-summary-icon'>
                       <TrendingUp size={23} />
                     </div>
@@ -679,6 +942,7 @@ const Analytics = () => {
                 </motion.div>
               </section>
 
+              {/* CATEGORY BREAKDOWN AND TODAY */}
               <section className='analytics-bottom-grid'>
                 <motion.div
                   className='analytics-panel category-panel'
@@ -689,6 +953,7 @@ const Analytics = () => {
                       <h3>Activity Breakdown</h3>
                       <p>How you spend your planned time</p>
                     </div>
+
                     <CalendarDays size={21} className='panel-heading-icon' />
                   </div>
 
@@ -721,6 +986,7 @@ const Analytics = () => {
                             <div className='category-info'>
                               <div className='category-title-row'>
                                 <strong>{item.category}</strong>
+
                                 <span>{getHoursLabel(item.hours)}</span>
                               </div>
 
@@ -742,7 +1008,9 @@ const Analytics = () => {
                   ) : (
                     <div className='analytics-empty-state'>
                       <BookOpen size={30} />
+
                       <strong>No activity data yet</strong>
+
                       <p>
                         Add activities to your Schedule or Daily Routine to see
                         your breakdown.
@@ -760,6 +1028,7 @@ const Analytics = () => {
                       <h3>Today's Overview</h3>
                       <p>Your progress for today</p>
                     </div>
+
                     <CalendarDays size={21} className='panel-heading-icon' />
                   </div>
 
@@ -781,6 +1050,7 @@ const Analytics = () => {
                     >
                       <div>
                         <strong>{todayData?.completionRate || 0}%</strong>
+
                         <span>Complete</span>
                       </div>
                     </div>
@@ -788,19 +1058,25 @@ const Analytics = () => {
                     <div className='today-progress-details'>
                       <div>
                         <CheckCircle2 size={17} />
+
                         <span>Completed</span>
+
                         <strong>{todayData?.completed || 0}</strong>
                       </div>
 
                       <div>
                         <CalendarDays size={17} />
+
                         <span>Planned</span>
+
                         <strong>{todayData?.totalActivities || 0}</strong>
                       </div>
 
                       <div>
                         <Clock3 size={17} />
+
                         <span>Study time</span>
+
                         <strong>
                           {getHoursLabel(todayData?.studyHours || 0)}
                         </strong>
@@ -810,6 +1086,7 @@ const Analytics = () => {
 
                   <div className='today-motivation'>
                     <Sparkles size={17} />
+
                     <span>
                       {todayData?.completionRate === 100 &&
                       todayData?.totalActivities > 0
@@ -824,6 +1101,7 @@ const Analytics = () => {
 
               <div className='analytics-note'>
                 <Activity size={17} />
+
                 <span>
                   Analytics is calculated from your saved Schedule and Daily
                   Routine data fetched securely from your account. Study hours

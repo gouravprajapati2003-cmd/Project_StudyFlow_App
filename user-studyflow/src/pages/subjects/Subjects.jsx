@@ -50,7 +50,12 @@ const cardVariants = {
     scale: 1,
     transition: { duration: 0.55, ease: [0.22, 1, 0.36, 1] }
   },
-  exit: { opacity: 0, scale: 0.88, y: 20, transition: { duration: 0.2 } }
+  exit: {
+    opacity: 0,
+    scale: 0.88,
+    y: 20,
+    transition: { duration: 0.2 }
+  }
 }
 
 const modalVariants = {
@@ -70,17 +75,49 @@ const modalVariants = {
   }
 }
 
+// Get the currently logged-in account ID.
+const getStoredAccountId = () => {
+  try {
+    const stored = JSON.parse(localStorage.getItem('userData') || '{}')
+
+    const user = stored.user || stored.data?.user || stored
+
+    return String(user._id || user.id || user.userId || 'guest')
+  } catch {
+    return 'guest'
+  }
+}
+
+// Normalize API data before using it in the UI.
+const normalizeSubject = subject => ({
+  ...subject,
+  id: String(subject._id || subject.id),
+  name: String(subject.name || ''),
+  code: String(subject.code || ''),
+  teacher: String(subject.teacher || 'Not Assigned'),
+  totalChapters: Math.max(0, Number(subject.totalChapters) || 0),
+  completedChapters: Math.max(0, Number(subject.completedChapters) || 0),
+  color: subject.color || '#E97860'
+})
+
 const Subjects = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+
   const [subjects, setSubjects] = useState([])
   const [subjectsLoading, setSubjectsLoading] = useState(true)
+
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
+
   const [searchTerm, setSearchTerm] = useState('')
+
   const [showFormModal, setShowFormModal] = useState(false)
   const [editingId, setEditingId] = useState(null)
+
   const [subjectForm, setSubjectForm] = useState(emptyForm)
   const [deleteTarget, setDeleteTarget] = useState(null)
+
+  const [accountId, setAccountId] = useState(getStoredAccountId)
 
   const [messageModal, setMessageModal] = useState({
     open: false,
@@ -89,117 +126,166 @@ const Subjects = () => {
     message: ''
   })
 
-  // Load the logged-in user's subjects from MongoDB.
+  // Show success/error message.
+  const showMessage = (type, title, message) => {
+    setMessageModal({
+      open: true,
+      type,
+      title,
+      message
+    })
+  }
+
+  const closeMessageModal = () => {
+    setMessageModal(prev => ({
+      ...prev,
+      open: false
+    }))
+  }
+
+  // Detect account changes from another browser tab.
   useEffect(() => {
-    let isMounted = true
-
-    const fetchSubjects = async () => {
-      try {
-        setSubjectsLoading(true)
-        const response = await API.get('/subjects')
-        const fetchedSubjects = response.data?.subjects || []
-
-        if (isMounted) {
-          setSubjects(
-            fetchedSubjects.map(subject => ({
-              ...subject,
-              id: subject._id
-            }))
-          )
-        }
-      } catch (error) {
-        if (isMounted) {
-          setMessageModal({
-            open: true,
-            type: 'error',
-            title: 'Unable to Load Subjects',
-            message:
-              error.response?.data?.message ||
-              'Could not load your subjects. Please check your connection and try again.'
-          })
-        }
-      } finally {
-        if (isMounted) setSubjectsLoading(false)
+    const syncAccount = event => {
+      if (
+        event.key === null ||
+        event.key === 'userData' ||
+        event.key === 'userToken'
+      ) {
+        setAccountId(getStoredAccountId())
       }
     }
 
-    fetchSubjects()
+    window.addEventListener('storage', syncAccount)
+
+    return () => {
+      window.removeEventListener('storage', syncAccount)
+    }
+  }, [])
+
+  // Load subjects belonging to the currently logged-in account.
+  useEffect(() => {
+    let isMounted = true
+
+    const loadSubjects = async () => {
+      setSubjects([])
+      setSubjectsLoading(true)
+
+      try {
+        const response = await API.get('/subjects')
+
+        const fetchedSubjects = Array.isArray(response.data?.subjects)
+          ? response.data.subjects
+          : []
+
+        // Ignore responses belonging to an older account.
+        if (!isMounted || getStoredAccountId() !== accountId) {
+          return
+        }
+
+        setSubjects(fetchedSubjects.map(normalizeSubject))
+      } catch (error) {
+        if (isMounted && getStoredAccountId() === accountId) {
+          showMessage(
+            'error',
+            'Unable to Load Subjects',
+            error.response?.data?.message ||
+              'Could not load your subjects. Please check your connection and try again.'
+          )
+        }
+      } finally {
+        if (isMounted && getStoredAccountId() === accountId) {
+          setSubjectsLoading(false)
+        }
+      }
+    }
+
+    loadSubjects()
 
     return () => {
       isMounted = false
     }
-  }, [])
+  }, [accountId])
 
+  // Search and filter subjects safely.
   const filteredSubjects = useMemo(() => {
     const search = searchTerm.trim().toLowerCase()
 
-    return subjects.filter(
-      subject =>
+    return subjects.filter(subject => {
+      return (
         subject.name.toLowerCase().includes(search) ||
         subject.code.toLowerCase().includes(search) ||
         subject.teacher.toLowerCase().includes(search)
-    )
+      )
+    })
   }, [subjects, searchTerm])
 
+  // Statistics.
   const totalSubjects = subjects.length
+
   const totalChapters = subjects.reduce(
     (sum, item) => sum + item.totalChapters,
     0
   )
+
   const completedChapters = subjects.reduce(
     (sum, item) => sum + item.completedChapters,
     0
   )
+
   const overallProgress = totalChapters
-    ? Math.round((completedChapters / totalChapters) * 100)
+    ? Math.min(100, Math.round((completedChapters / totalChapters) * 100))
     : 0
 
+  // Open add modal.
   const openAddModal = () => {
     setEditingId(null)
     setSubjectForm({ ...emptyForm })
     setShowFormModal(true)
   }
 
+  // Open edit modal.
   const openEditModal = subject => {
     setEditingId(subject.id)
+
     setSubjectForm({
       name: subject.name,
       code: subject.code,
-      teacher: subject.teacher,
+      teacher: subject.teacher === 'Not Assigned' ? '' : subject.teacher,
       totalChapters: String(subject.totalChapters),
       completedChapters: String(subject.completedChapters),
       color: subject.color
     })
+
     setShowFormModal(true)
   }
 
+  // Close form modal.
   const closeFormModal = () => {
     setShowFormModal(false)
     setEditingId(null)
     setSubjectForm({ ...emptyForm })
   }
 
-  const handleSubjectChange = e => {
-    const { name, value } = e.target
-    setSubjectForm(prev => ({ ...prev, [name]: value }))
+  // Handle form input.
+  const handleSubjectChange = event => {
+    const { name, value } = event.target
+
+    setSubjectForm(prev => ({
+      ...prev,
+      [name]: value
+    }))
   }
 
-  const showMessage = (type, title, message) => {
-    setMessageModal({ open: true, type, title, message })
-  }
-
-  const closeMessageModal = () => {
-    setMessageModal(prev => ({ ...prev, open: false }))
-  }
-
-  const handleSubjectSubmit = async e => {
-    e.preventDefault()
+  // Create or update subject.
+  const handleSubjectSubmit = async event => {
+    event.preventDefault()
 
     if (isSubmitting) return
 
     const name = subjectForm.name.trim()
     const code = subjectForm.code.trim().toUpperCase()
     const teacher = subjectForm.teacher.trim()
+
     const total = Number(subjectForm.totalChapters)
     const completed = Number(subjectForm.completedChapters)
 
@@ -254,26 +340,39 @@ const Subjects = () => {
       color: subjectForm.color
     }
 
+    const requestAccountId = accountId
+
     try {
       setIsSubmitting(true)
 
       if (editingId) {
-        const response = await API.put(`/subjects/${editingId}`, subjectData)
+        const currentEditingId = editingId
+
+        const response = await API.put(
+          `/subjects/${currentEditingId}`,
+          subjectData
+        )
+
+        if (getStoredAccountId() !== requestAccountId) {
+          return
+        }
+
         const savedSubject = response.data?.subject
 
         if (!savedSubject) {
           throw new Error('The server did not return the updated subject.')
         }
 
+        const normalizedSubject = normalizeSubject(savedSubject)
+
         setSubjects(prev =>
           prev.map(subject =>
-            subject.id === editingId
-              ? { ...savedSubject, id: savedSubject._id }
-              : subject
+            subject.id === currentEditingId ? normalizedSubject : subject
           )
         )
 
         closeFormModal()
+
         showMessage(
           'success',
           'Subject Updated',
@@ -281,17 +380,21 @@ const Subjects = () => {
         )
       } else {
         const response = await API.post('/subjects', subjectData)
+
+        if (getStoredAccountId() !== requestAccountId) {
+          return
+        }
+
         const savedSubject = response.data?.subject
 
         if (!savedSubject) {
           throw new Error('The server did not return the created subject.')
         }
 
-        setSubjects(prev => [
-          ...prev,
-          { ...savedSubject, id: savedSubject._id }
-        ])
+        setSubjects(prev => [...prev, normalizeSubject(savedSubject)])
+
         closeFormModal()
+
         showMessage(
           'success',
           'Subject Added',
@@ -299,42 +402,55 @@ const Subjects = () => {
         )
       }
     } catch (error) {
-      showMessage(
-        'error',
-        editingId ? 'Update Failed' : 'Unable to Add Subject',
-        error.response?.data?.message ||
-          error.message ||
-          'Something went wrong. Please try again.'
-      )
+      if (getStoredAccountId() === requestAccountId) {
+        showMessage(
+          'error',
+          editingId ? 'Update Failed' : 'Unable to Add Subject',
+          error.response?.data?.message ||
+            error.message ||
+            'Something went wrong. Please try again.'
+        )
+      }
     } finally {
       setIsSubmitting(false)
     }
   }
 
+  // Delete subject.
   const handleDeleteSubject = async () => {
     if (!deleteTarget || isDeleting) return
 
-    const deletedName = deleteTarget.name
+    const target = deleteTarget
+    const deletedName = target.name
+    const requestAccountId = accountId
 
     try {
       setIsDeleting(true)
-      await API.delete(`/subjects/${deleteTarget.id}`)
-      setSubjects(prev =>
-        prev.filter(subject => subject.id !== deleteTarget.id)
-      )
+
+      await API.delete(`/subjects/${target.id}`)
+
+      if (getStoredAccountId() !== requestAccountId) {
+        return
+      }
+
+      setSubjects(prev => prev.filter(subject => subject.id !== target.id))
+
       setDeleteTarget(null)
+
       showMessage(
         'success',
         'Subject Deleted',
         `${deletedName} has been deleted successfully.`
       )
     } catch (error) {
-      showMessage(
-        'error',
-        'Delete Failed',
-        error.response?.data?.message ||
-          'Unable to delete this subject. Please try again.'
-      )
+      if (getStoredAccountId() === requestAccountId) {
+        showMessage(
+          'error',
+          'Delete Failed',
+          error.response?.data?.message ||
+            'Unable to delete this subject. Please try again.'
+        )
+      }
     } finally {
       setIsDeleting(false)
     }
@@ -360,15 +476,24 @@ const Subjects = () => {
           >
             <div>
               <span className='section-eyebrow'>LEARNING SPACE</span>
+
               <h1>My Subjects</h1>
+
               <p>Organize your subjects and track your learning progress.</p>
             </div>
 
             <motion.button
               className='subjects-add-btn'
               onClick={openAddModal}
-              whileHover={{ y: -4, scale: 1.04, rotateX: 8 }}
-              whileTap={{ scale: 0.94, y: 1 }}
+              whileHover={{
+                y: -4,
+                scale: 1.04,
+                rotateX: 8
+              }}
+              whileTap={{
+                scale: 0.94,
+                y: 1
+              }}
             >
               <Plus size={19} />
               Add Subject
@@ -403,16 +528,31 @@ const Subjects = () => {
                 <motion.div
                   className='subjects-stat-card'
                   key={stat.label}
-                  initial={{ opacity: 0, y: 35, rotateX: -10 }}
-                  animate={{ opacity: 1, y: 0, rotateX: 0 }}
-                  transition={{ delay: 0.12 + index * 0.12, duration: 0.55 }}
+                  initial={{
+                    opacity: 0,
+                    y: 35,
+                    rotateX: -10
+                  }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    rotateX: 0
+                  }}
+                  transition={{
+                    delay: 0.12 + index * 0.12,
+                    duration: 0.55
+                  }}
                 >
                   <motion.div
                     className={`subjects-stat-icon ${stat.color}`}
-                    whileHover={{ rotate: 12, scale: 1.12 }}
+                    whileHover={{
+                      rotate: 12,
+                      scale: 1.12
+                    }}
                   >
                     <Icon size={21} />
                   </motion.div>
+
                   <span>{stat.label}</span>
                   <h3>{stat.value}</h3>
                 </motion.div>
@@ -429,11 +569,12 @@ const Subjects = () => {
           >
             <div className='subjects-search-wrapper'>
               <Search size={19} />
+
               <input
                 type='search'
                 placeholder='Search by subject, code or teacher...'
                 value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
+                onChange={event => setSearchTerm(event.target.value)}
               />
 
               {searchTerm && (
@@ -469,9 +610,16 @@ const Subjects = () => {
               <AnimatePresence mode='popLayout'>
                 {filteredSubjects.length > 0 ? (
                   filteredSubjects.map((subject, index) => {
-                    const progress = Math.round(
-                      (subject.completedChapters / subject.totalChapters) * 100
-                    )
+                    const progress = subject.totalChapters
+                      ? Math.min(
+                          100,
+                          Math.round(
+                            (subject.completedChapters /
+                              subject.totalChapters) *
+                              100
+                          )
+                        )
+                      : 0
 
                     return (
                       <motion.div
@@ -498,7 +646,10 @@ const Subjects = () => {
                               backgroundColor: `${subject.color}18`,
                               color: subject.color
                             }}
-                            whileHover={{ rotateY: 180, scale: 1.12 }}
+                            whileHover={{
+                              rotateY: 180,
+                              scale: 1.12
+                            }}
                             transition={{ duration: 0.45 }}
                           >
                             <BookOpen size={23} />
@@ -529,7 +680,9 @@ const Subjects = () => {
                               delay: 0.25 + index * 0.08,
                               ease: 'easeOut'
                             }}
-                            style={{ backgroundColor: subject.color }}
+                            style={{
+                              backgroundColor: subject.color
+                            }}
                           />
                         </div>
 
@@ -538,8 +691,12 @@ const Subjects = () => {
                             {subject.completedChapters} of{' '}
                             {subject.totalChapters} Chapters
                           </span>
+
                           <span style={{ color: subject.color }}>
-                            {subject.totalChapters - subject.completedChapters}{' '}
+                            {Math.max(
+                              0,
+                              subject.totalChapters - subject.completedChapters
+                            )}{' '}
                             left
                           </span>
                         </div>
@@ -549,7 +706,10 @@ const Subjects = () => {
                             type='button'
                             className='subject-edit-btn'
                             onClick={() => openEditModal(subject)}
-                            whileHover={{ y: -3, scale: 1.04 }}
+                            whileHover={{
+                              y: -3,
+                              scale: 1.04
+                            }}
                             whileTap={{ scale: 0.94 }}
                           >
                             <Pencil size={15} />
@@ -560,7 +720,10 @@ const Subjects = () => {
                             type='button'
                             className='subject-delete-btn'
                             onClick={() => setDeleteTarget(subject)}
-                            whileHover={{ y: -3, scale: 1.04 }}
+                            whileHover={{
+                              y: -3,
+                              scale: 1.04
+                            }}
                             whileTap={{ scale: 0.94 }}
                           >
                             <Trash2 size={15} />
@@ -573,12 +736,25 @@ const Subjects = () => {
                 ) : (
                   <motion.div
                     className='subjects-empty'
-                    initial={{ opacity: 0, scale: 0.9, y: 20 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
+                    initial={{
+                      opacity: 0,
+                      scale: 0.9,
+                      y: 20
+                    }}
+                    animate={{
+                      opacity: 1,
+                      scale: 1,
+                      y: 0
+                    }}
+                    exit={{
+                      opacity: 0,
+                      scale: 0.9
+                    }}
                   >
                     <BookOpen size={38} />
+
                     <h3>No Subjects Found</h3>
+
                     <p>
                       {searchTerm
                         ? 'Try searching with another subject name or code.'
@@ -610,8 +786,10 @@ const Subjects = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onMouseDown={e => {
-              if (e.target === e.currentTarget) closeFormModal()
+            onMouseDown={event => {
+              if (event.target === event.currentTarget) {
+                closeFormModal()
+              }
             }}
           >
             <motion.div
@@ -625,6 +803,7 @@ const Subjects = () => {
               <div className='subjects-modal-header'>
                 <div>
                   <h2>{editingId ? 'Edit Subject' : 'Add New Subject'}</h2>
+
                   <p>
                     {editingId
                       ? 'Update your subject details.'
@@ -637,7 +816,10 @@ const Subjects = () => {
                   className='subjects-modal-close'
                   onClick={closeFormModal}
                   aria-label='Close modal'
-                  whileHover={{ rotate: 90, scale: 1.1 }}
+                  whileHover={{
+                    rotate: 90,
+                    scale: 1.1
+                  }}
                   whileTap={{ scale: 0.9 }}
                 >
                   <X size={20} />
@@ -649,6 +831,7 @@ const Subjects = () => {
                   <label>
                     Subject Name <span>*</span>
                   </label>
+
                   <input
                     type='text'
                     name='name'
@@ -665,6 +848,7 @@ const Subjects = () => {
                     <label>
                       Subject Code <span>*</span>
                     </label>
+
                     <input
                       type='text'
                       name='code'
@@ -678,6 +862,7 @@ const Subjects = () => {
 
                   <div className='subjects-form-group'>
                     <label>Teacher Name</label>
+
                     <input
                       type='text'
                       name='teacher'
@@ -694,6 +879,7 @@ const Subjects = () => {
                     <label>
                       Total Chapters <span>*</span>
                     </label>
+
                     <input
                       type='number'
                       name='totalChapters'
@@ -708,6 +894,7 @@ const Subjects = () => {
 
                   <div className='subjects-form-group'>
                     <label>Completed Chapters</label>
+
                     <input
                       type='number'
                       name='completedChapters'
@@ -721,6 +908,7 @@ const Subjects = () => {
 
                 <div className='subjects-form-group'>
                   <label>Choose Subject Color</label>
+
                   <div className='subjects-color-options'>
                     {colorOptions.map(color => (
                       <motion.button
@@ -731,11 +919,17 @@ const Subjects = () => {
                         }`}
                         style={{ backgroundColor: color }}
                         onClick={() =>
-                          setSubjectForm(prev => ({ ...prev, color }))
+                          setSubjectForm(prev => ({
+                            ...prev,
+                            color
+                          }))
                         }
                         aria-label={`Select ${color}`}
                         aria-pressed={subjectForm.color === color}
-                        whileHover={{ scale: 1.2, rotate: 12 }}
+                        whileHover={{
+                          scale: 1.2,
+                          rotate: 12
+                        }}
                         whileTap={{ scale: 0.85 }}
                       />
                     ))}
@@ -757,7 +951,10 @@ const Subjects = () => {
                     type='submit'
                     className='subjects-submit-btn'
                     disabled={isSubmitting}
-                    whileHover={{ y: -3, scale: 1.03 }}
+                    whileHover={{
+                      y: -3,
+                      scale: 1.03
+                    }}
                     whileTap={{ scale: 0.95 }}
                   >
                     {isSubmitting
@@ -781,8 +978,10 @@ const Subjects = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onMouseDown={e => {
-              if (e.target === e.currentTarget) setDeleteTarget(null)
+            onMouseDown={event => {
+              if (event.target === event.currentTarget) {
+                setDeleteTarget(null)
+              }
             }}
           >
             <motion.div
@@ -794,14 +993,24 @@ const Subjects = () => {
             >
               <motion.div
                 className='subjects-confirm-icon'
-                initial={{ rotate: -25, scale: 0.5 }}
-                animate={{ rotate: 0, scale: 1 }}
-                transition={{ type: 'spring', stiffness: 250 }}
+                initial={{
+                  rotate: -25,
+                  scale: 0.5
+                }}
+                animate={{
+                  rotate: 0,
+                  scale: 1
+                }}
+                transition={{
+                  type: 'spring',
+                  stiffness: 250
+                }}
               >
                 <AlertTriangle size={25} />
               </motion.div>
 
               <h2>Delete Subject?</h2>
+
               <p>
                 Are you sure you want to delete{' '}
                 <strong>{deleteTarget.name}</strong>? This action cannot be
@@ -810,6 +1019,7 @@ const Subjects = () => {
 
               <div className='subjects-form-actions'>
                 <button
+                  type='button'
                   className='subjects-cancel-btn'
                   onClick={() => setDeleteTarget(null)}
                 >
@@ -817,11 +1027,13 @@ const Subjects = () => {
                 </button>
 
                 <button
+                  type='button'
                   className='subjects-danger-btn'
                   onClick={handleDeleteSubject}
                   disabled={isDeleting}
                 >
                   <Trash2 size={16} />
+
                   {isDeleting ? 'Deleting...' : 'Delete Subject'}
                 </button>
               </div>
@@ -848,9 +1060,19 @@ const Subjects = () => {
             >
               <motion.div
                 className={`subjects-message-icon ${messageModal.type}`}
-                initial={{ scale: 0, rotate: -30 }}
-                animate={{ scale: 1, rotate: 0 }}
-                transition={{ type: 'spring', stiffness: 250, delay: 0.08 }}
+                initial={{
+                  scale: 0,
+                  rotate: -30
+                }}
+                animate={{
+                  scale: 1,
+                  rotate: 0
+                }}
+                transition={{
+                  type: 'spring',
+                  stiffness: 250,
+                  delay: 0.08
+                }}
               >
                 {messageModal.type === 'success' ? (
                   <CheckCircle2 size={27} />
@@ -860,12 +1082,17 @@ const Subjects = () => {
               </motion.div>
 
               <h2>{messageModal.title}</h2>
+
               <p>{messageModal.message}</p>
 
               <motion.button
+                type='button'
                 className='subjects-submit-btn subjects-message-btn'
                 onClick={closeMessageModal}
-                whileHover={{ y: -3, scale: 1.04 }}
+                whileHover={{
+                  y: -3,
+                  scale: 1.04
+                }}
                 whileTap={{ scale: 0.95 }}
               >
                 Okay
