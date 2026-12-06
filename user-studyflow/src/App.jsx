@@ -24,6 +24,7 @@ import DailyRoutine from './pages/routine/DailyRoutine'
 import Analytics from './pages/analytics/Analytics'
 import Settings from './pages/settings/Settings'
 import Notifications from './pages/notifications/Notifications'
+import ScrollToTop from './components/common/ScrollToTop'
 
 // Home Page
 const HomePage = () => {
@@ -198,6 +199,7 @@ function AppRoutes () {
 function App () {
   return (
     <BrowserRouter>
+    <ScrollToTop />
       <AuthProvider>
         <AppRoutes />
       </AuthProvider>

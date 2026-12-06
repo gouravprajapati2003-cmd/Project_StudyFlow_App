@@ -1,3 +1,6 @@
+// Sentry must be loaded before other application modules
+const Sentry = require('./instrument')
+
 const dotenv = require('dotenv')
 dotenv.config()
 
@@ -19,8 +22,7 @@ const dashboardRoutes = require('./routes/dashboardRoutes')
 
 const app = express()
 
-// Trust proxy only when correctly configured behind a trusted proxy.
-// Example: set TRUST_PROXY=1 when using one trusted reverse proxy.
+// Trust proxy only when correctly configured
 if (process.env.TRUST_PROXY === '1') {
   app.set('trust proxy', 1)
 }
@@ -37,7 +39,6 @@ const allowedOrigins = (process.env.CLIENT_URL || '')
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests without an Origin header (e.g. server-to-server).
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true)
       }
@@ -103,6 +104,10 @@ app.get('/', (req, res) => {
   })
 })
 
+// Sentry Express error handler
+// Keep this after routes and before the custom error handler.
+Sentry.setupExpressErrorHandler(app)
+
 // 404 Handler
 app.use((req, res) => {
   res.status(404).json({
@@ -160,8 +165,15 @@ const startServer = async () => {
     const shutdown = signal => {
       console.log(`${signal} received. Closing server...`)
 
-      server.close(() => {
+      server.close(async () => {
         console.log('HTTP server closed')
+
+        try {
+          await Sentry.close(2000)
+        } catch (error) {
+          console.error('Sentry shutdown error:', error.message)
+        }
+
         process.exit(0)
       })
 
@@ -175,6 +187,10 @@ const startServer = async () => {
     process.once('SIGINT', () => shutdown('SIGINT'))
   } catch (error) {
     console.error('Server Startup Failed:', error.message)
+
+    Sentry.captureException(error)
+    await Sentry.flush(2000)
+
     process.exit(1)
   }
 }
