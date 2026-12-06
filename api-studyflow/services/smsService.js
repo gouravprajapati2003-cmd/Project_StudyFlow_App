@@ -1,6 +1,12 @@
 const client = require('../config/twilio')
 
 const sendOtp = async mobileNumber => {
+  if (!client || !process.env.TWILIO_VERIFY_SERVICE_SID) {
+    throw new Error(
+      'SMS service is currently unavailable. Please try another verification method.'
+    )
+  }
+
   const verification = await client.verify.v2
     .services(process.env.TWILIO_VERIFY_SERVICE_SID)
     .verifications.create({
@@ -15,6 +21,12 @@ const sendOtp = async mobileNumber => {
 }
 
 const verifyOtp = async (mobileNumber, otp) => {
+  if (!client || !process.env.TWILIO_VERIFY_SERVICE_SID) {
+    throw new Error(
+      'SMS service is currently unavailable. Please try another verification method.'
+    )
+  }
+
   const verificationCheck = await client.verify.v2
     .services(process.env.TWILIO_VERIFY_SERVICE_SID)
     .verificationChecks.create({
