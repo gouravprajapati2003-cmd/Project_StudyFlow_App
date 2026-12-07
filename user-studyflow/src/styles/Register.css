@@ -1057,3 +1057,131 @@
     box-shadow: none;
   }
 }
+
+
+/* =========================================
+   MOBILE NUMBER FIELD - CROSS DEVICE FIX
+   LIGHT + DARK THEME
+========================================= */
+
+/* Keep coral as the primary input accent */
+.register-page {
+  --register-phone-accent: #E97860;
+}
+
+.register-dark {
+  --register-phone-accent: #E97860;
+}
+
+/* Mobile number wrapper */
+.register-mobile-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+
+  background-color: var(--register-input) !important;
+  border: 1px solid var(--register-border);
+  color: var(--register-text);
+}
+
+/* Coral focus in both themes */
+.register-mobile-input:focus-within {
+  border-color: var(--register-phone-accent) !important;
+  background-color: var(--register-card) !important;
+  box-shadow: 0 0 0 3px rgba(233, 120, 96, 0.16) !important;
+}
+
+/* Country code selector */
+.register-mobile-input .register-country-code {
+  flex: 0 0 94px;
+  width: 94px;
+  min-width: 0;
+  height: 100%;
+
+  appearance: none;
+  -webkit-appearance: none;
+
+  padding: 0 4px;
+
+  border: none !important;
+  outline: none !important;
+
+  background-color: transparent !important;
+  color: var(--register-text) !important;
+  -webkit-text-fill-color: var(--register-text);
+
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Country dropdown options */
+.register-mobile-input .register-country-code option {
+  background-color: var(--register-card) !important;
+  color: var(--register-text) !important;
+}
+
+/* Actual mobile number input */
+.register-mobile-input input[type="tel"] {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  height: 100%;
+
+  padding: 0 !important;
+  margin: 0;
+
+  border: none !important;
+  outline: none !important;
+
+  background-color: transparent !important;
+  color: var(--register-text) !important;
+  -webkit-text-fill-color: var(--register-text);
+
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 1 !important;
+  caret-color: var(--register-phone-accent);
+}
+
+/* Placeholder */
+.register-mobile-input input[type="tel"]::placeholder {
+  color: var(--register-placeholder) !important;
+  -webkit-text-fill-color: var(--register-placeholder);
+  opacity: 1;
+}
+
+/* Prevent browser autofill from turning input white */
+.register-mobile-input input[type="tel"]:-webkit-autofill,
+.register-mobile-input input[type="tel"]:-webkit-autofill:hover,
+.register-mobile-input input[type="tel"]:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--register-text) !important;
+  caret-color: var(--register-phone-accent);
+
+  -webkit-box-shadow: 0 0 0 1000px var(--register-input) inset !important;
+}
+
+/* Phone icon */
+.register-mobile-input .register-phone-icon {
+  flex-shrink: 0;
+  color: var(--register-phone-accent) !important;
+}
+
+/* Mobile screens */
+@media (max-width: 576px) {
+  .register-mobile-input {
+    height: 45px;
+    gap: 6px;
+    padding: 0 9px;
+  }
+
+  .register-mobile-input .register-country-code {
+    flex-basis: 85px;
+    width: 85px;
+    font-size: 11px;
+  }
+
+  .register-mobile-input input[type="tel"] {
+    font-size: 14px;
+  }
+}

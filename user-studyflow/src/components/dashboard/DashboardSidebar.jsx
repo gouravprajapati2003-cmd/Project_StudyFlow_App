@@ -49,7 +49,11 @@ const DashboardSidebar = ({ isOpen, closeSidebar }) => {
   return (
     <>
       {isOpen && (
-        <div className='dashboard-sidebar-overlay' onClick={closeSidebar} />
+        <div
+          className='dashboard-sidebar-overlay'
+          onClick={closeSidebar}
+          aria-hidden='true'
+        />
       )}
 
       <aside className={`dashboard-sidebar ${isOpen ? 'sidebar-open' : ''}`}>
@@ -66,6 +70,7 @@ const DashboardSidebar = ({ isOpen, closeSidebar }) => {
           </div>
 
           <button
+            type='button'
             className='sidebar-close-btn'
             onClick={closeSidebar}
             aria-label='Close sidebar'

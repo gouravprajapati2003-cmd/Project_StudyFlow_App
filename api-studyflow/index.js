@@ -22,15 +22,24 @@ const dashboardRoutes = require('./routes/dashboardRoutes')
 
 const app = express()
 
-// Trust proxy only when correctly configured
+// ========================================
+// TRUST PROXY
+// ========================================
+
 if (process.env.TRUST_PROXY === '1') {
   app.set('trust proxy', 1)
 }
 
-// Security headers
+// ========================================
+// SECURITY HEADERS
+// ========================================
+
 app.use(helmet())
 
-// CORS
+// ========================================
+// CORS CONFIGURATION
+// ========================================
+
 const allowedOrigins = (process.env.CLIENT_URL || '')
   .split(',')
   .map(origin => origin.trim())
@@ -49,7 +58,10 @@ app.use(
   })
 )
 
-// Body parsers
+// ========================================
+// BODY PARSERS
+// ========================================
+
 app.use(express.json({ limit: '10mb' }))
 
 app.use(
@@ -59,12 +71,18 @@ app.use(
   })
 )
 
-// Development logging
+// ========================================
+// DEVELOPMENT LOGGING
+// ========================================
+
 if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'))
 }
 
-// Global API rate limiter
+// ========================================
+// GLOBAL API RATE LIMITER
+// ========================================
+
 const globalApiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 300,
@@ -79,16 +97,30 @@ const globalApiLimiter = rateLimit({
 
 app.use('/api/', globalApiLimiter)
 
-// API Routes
-app.use('/api/auth', authRoutes)
+// ========================================
+// API ROUTES
+// IMPORTANT: PUBLIC ROUTES FIRST
+// ========================================
+
+// Password recovery routes are public.
+// They must be mounted before authRoutes because
+// authRoutes applies authMiddleware to its remaining routes.
 app.use('/api/auth', passwordResetRoutes)
+
+// Authentication routes
+app.use('/api/auth', authRoutes)
+
+// Protected application routes
 app.use('/api/subjects', subjectRoutes)
 app.use('/api/tasks', taskRoutes)
 app.use('/api/schedule', scheduleRoutes)
 app.use('/api/daily-routines', dailyRoutineRoutes)
 app.use('/api/dashboard', dashboardRoutes)
 
-// Health Check
+// ========================================
+// HEALTH CHECK
+// ========================================
+
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     success: true,
@@ -96,7 +128,10 @@ app.get('/api/health', (req, res) => {
   })
 })
 
-// Root API
+// ========================================
+// ROOT API
+// ========================================
+
 app.get('/', (req, res) => {
   res.status(200).json({
     success: true,
@@ -104,11 +139,17 @@ app.get('/', (req, res) => {
   })
 })
 
-// Sentry Express error handler
-// Keep this after routes and before the custom error handler.
+// ========================================
+// SENTRY ERROR HANDLER
+// ========================================
+
+// Keep this after routes and before custom error handler.
 Sentry.setupExpressErrorHandler(app)
 
-// 404 Handler
+// ========================================
+// 404 HANDLER
+// ========================================
+
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -116,7 +157,10 @@ app.use((req, res) => {
   })
 })
 
-// Centralized Error Handler
+// ========================================
+// CENTRALIZED ERROR HANDLER
+// ========================================
+
 app.use((err, req, res, next) => {
   if (res.headersSent) {
     return next(err)
@@ -150,9 +194,16 @@ app.use((err, req, res, next) => {
   })
 })
 
+// ========================================
+// SERVER CONFIGURATION
+// ========================================
+
 const PORT = process.env.PORT || 3000
 
-// Start Server
+// ========================================
+// START SERVER
+// ========================================
+
 const startServer = async () => {
   try {
     await connectDB()
@@ -161,7 +212,10 @@ const startServer = async () => {
       console.log(`StudyFlow API running on port ${PORT}`)
     })
 
-    // Graceful shutdown
+    // ========================================
+    // GRACEFUL SHUTDOWN
+    // ========================================
+
     const shutdown = signal => {
       console.log(`${signal} received. Closing server...`)
 

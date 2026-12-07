@@ -5,13 +5,26 @@ const API = axios.create({
   withCredentials: true
 })
 
-// Automatically attach JWT token
+// Automatically attach JWT token to protected API requests
 API.interceptors.request.use(
   config => {
-    const token = localStorage.getItem('userToken')
+    const url = config.url || ''
 
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`
+    // Forgot Password routes are public
+    const isPasswordRecoveryRequest = url.includes('/auth/forgot-password/')
+
+    if (isPasswordRecoveryRequest) {
+      delete config.headers.Authorization
+      delete config.headers.authorization
+    } else {
+      const token = localStorage.getItem('userToken')
+
+      if (token) {
+        config.headers.Authorization = `Bearer ${token}`
+      } else {
+        delete config.headers.Authorization
+        delete config.headers.authorization
+      }
     }
 
     // FormData requests: let Axios/browser set multipart boundary

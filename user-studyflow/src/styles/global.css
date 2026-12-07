@@ -3278,6 +3278,79 @@ img {
   }
 }
 
+/* Clickable schedule and routine cards */
+.dashboard-navigable-card {
+  cursor: pointer;
+}
+
+.dashboard-navigable-card:focus-visible {
+  outline: 2px solid var(--primary, #E97860);
+  outline-offset: 3px;
+}
+
+/* Keep timeline decorative after removing duplicate icon */
+.dashboard-navigable-card .schedule-timeline-dot {
+  display: block;
+}
+
+/* =========================================
+   WEEKLY CHART TOOLTIP - IMPROVED VISIBILITY
+========================================= */
+
+.recharts-default-tooltip {
+  background: #252B36 !important;
+  border: none !important;
+  border-radius: 12px !important;
+  padding: 12px 16px !important;
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.22) !important;
+}
+
+.recharts-tooltip-label {
+  color: #FFFFFF !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  margin-bottom: 7px !important;
+}
+
+.recharts-tooltip-item {
+  color: #FF9A83 !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.recharts-tooltip-item-name,
+.recharts-tooltip-item-value {
+  color: #FF9A83 !important;
+}
+
+
+
+/* Clickable dashboard cards */
+.dashboard-navigable-card {
+  cursor: pointer;
+}
+
+.dashboard-navigable-card:focus-visible {
+  outline: 2px solid var(--primary, #E97860);
+  outline-offset: 3px;
+}
+
+/* Remove chart bar outline and focus shadow */
+.weekly-chart svg,
+.weekly-chart svg * {
+  outline: none !important;
+}
+
+.weekly-chart .recharts-rectangle {
+  stroke: none !important;
+  filter: none !important;
+}
+
+.weekly-chart .recharts-bar-rectangle {
+  stroke: none !important;
+  filter: none !important;
+}
+
 
 
 /* =========================================

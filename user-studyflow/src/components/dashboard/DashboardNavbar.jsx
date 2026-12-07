@@ -307,9 +307,11 @@ const DashboardNavbar = ({ openSidebar }) => {
 
       <div className='dashboard-navbar-left'>
         <button
+          type='button'
           className='dashboard-menu-toggle'
           onClick={openSidebar}
-          aria-label='Open sidebar'
+          aria-label='Toggle sidebar'
+          aria-expanded={undefined}
         >
           <Menu size={22} />
         </button>

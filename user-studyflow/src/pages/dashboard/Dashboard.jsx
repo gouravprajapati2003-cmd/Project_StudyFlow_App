@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
   CalendarDays,
@@ -7,24 +8,20 @@ import {
   CheckCircle2,
   TrendingUp,
   CalendarClock,
-  CircleCheck,
-  // Play,
-  // Atom,
   ClipboardList,
   Flag,
   ArrowUpRight,
+  //ArrowUp,
   RefreshCw,
   AlertCircle,
   X,
   Sun,
- // Moon,
   Coffee,
   Dumbbell,
   Utensils,
   UserRound,
   BedDouble,
   CircleHelp,
- // Check,
   ListTodo
 } from 'lucide-react'
 
@@ -42,7 +39,10 @@ import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
 
-// Get local date without UTC timezone conversion.
+// ========================================
+// DATE & TIME HELPERS
+// ========================================
+
 const getLocalDate = (date = new Date()) => {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -102,6 +102,10 @@ const getDuration = (startTime, endTime) => {
   return `${remainingMinutes} min`
 }
 
+// ========================================
+// SCHEDULE STATUS
+// ========================================
+
 const getScheduleStatus = item => {
   if (item.completed) {
     return {
@@ -148,6 +152,10 @@ const getScheduleStatus = item => {
   }
 }
 
+// ========================================
+// CATEGORY HELPERS
+// ========================================
+
 const getCategoryIcon = category => {
   const icons = {
     Study: BookOpen,
@@ -190,7 +198,63 @@ const getPriorityClass = priority => {
   return classes[priority] || 'priority-medium'
 }
 
+// ========================================
+// CUSTOM BAR SHAPE WITH ARROW
+// ========================================
+
+const StudyBarShape = props => {
+  const { x, y, width, height, fill } = props
+
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    height <= 0
+  ) {
+    return null
+  }
+
+  const centerX = x + width / 2
+
+  return (
+    <g>
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={7}
+        ry={7}
+        fill={fill || '#E97860'}
+        stroke='none'
+        style={{
+          outline: 'none',
+          filter: 'none'
+        }}
+      />
+
+      <path
+        d={`M ${centerX - 4} ${y - 5} L ${centerX} ${y - 9} L ${centerX + 4} ${
+          y - 5
+        }`}
+        fill='none'
+        stroke='#E97860'
+        strokeWidth={2}
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </g>
+  )
+}
+
+// ========================================
+// DASHBOARD
+// ========================================
+
 const Dashboard = () => {
+  const navigate = useNavigate()
+
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [dashboardData, setDashboardData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -198,10 +262,7 @@ const Dashboard = () => {
   const [error, setError] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
 
-  // Prevent duplicate API requests.
   const requestInFlightRef = useRef(false)
-
-  // Track the last dashboard API request.
   const lastRequestAtRef = useRef(0)
 
   const today = getLocalDate()
@@ -224,17 +285,16 @@ const Dashboard = () => {
 
   const studentName = localStorage.getItem('userName') || 'Student'
 
+  // ========================================
   // FETCH DASHBOARD DATA
+  // ========================================
+
   const fetchDashboardData = useCallback(
     async (showLoader = true, force = false) => {
-      // Stop if another request is already running.
-      if (requestInFlightRef.current) {
-        return
-      }
+      if (requestInFlightRef.current) return
 
       const now = Date.now()
 
-      // Prevent repeated automatic requests within 30 seconds.
       if (!force && now - lastRequestAtRef.current < 30 * 1000) {
         return
       }
@@ -252,9 +312,7 @@ const Dashboard = () => {
         setError('')
 
         const response = await API.get('/dashboard/overview', {
-          params: {
-            date: today
-          }
+          params: { date: today }
         })
 
         if (!response.data?.success) {
@@ -282,13 +340,10 @@ const Dashboard = () => {
     [today]
   )
 
-  // INITIAL LOAD + WINDOW FOCUS
   useEffect(() => {
-    // Initial request bypasses the cooldown.
     fetchDashboardData(true, true)
 
     const handleFocus = () => {
-      // Automatic focus request follows the 30-second cooldown.
       fetchDashboardData(false, false)
     }
 
@@ -299,24 +354,36 @@ const Dashboard = () => {
     }
   }, [fetchDashboardData])
 
+  // ========================================
   // DASHBOARD DATA
+  // ========================================
+
   const stats = dashboardData?.stats || {}
   const todayData = dashboardData?.today || {}
 
   const subjectsCount = stats.totalSubjects ?? 0
-  const studyHours = stats.studyHours ?? 0
+  const studyHours = Number(stats.weeklyStudyHours ?? 0)
   const completedTasks = stats.completedTasks ?? 0
   const productivity = stats.productivity ?? 0
 
   const todaySchedule = todayData.schedule || []
   const todayRoutines = todayData.routines || []
   const upcomingTasks = dashboardData?.upcomingTasks || []
-  const weeklyStudyData = dashboardData?.weeklyStudy?.data || []
 
-  const weeklyTotal = dashboardData?.weeklyStudy?.totalHours ?? 0
+  const weeklyStudyData = Array.isArray(dashboardData?.weeklyStudyData)
+    ? dashboardData.weeklyStudyData
+    : []
+
+  const weeklyTotal = Number(
+    stats.weeklyStudyHours ??
+      weeklyStudyData.reduce((total, day) => total + Number(day.hours || 0), 0)
+  )
 
   const mostProductiveDay = weeklyStudyData.reduce(
-    (best, day) => (day.hours > best.hours ? day : best),
+    (best, day) =>
+      Number(day.hours || 0) > best.hours
+        ? { day: day.day || '--', hours: Number(day.hours || 0) }
+        : best,
     { day: '--', hours: 0 }
   )
 
@@ -330,7 +397,36 @@ const Dashboard = () => {
     (todayData.completedSchedule || 0) +
     (todayData.completedRoutines || 0)
 
+  // ========================================
+  // NAVIGATION
+  // ========================================
+
+  const handleCardNavigation = isRoutine => {
+    navigate(isRoutine ? '/dashboard/routine' : '/dashboard/schedule')
+  }
+
+  const handleCardKeyDown = (event, isRoutine) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      handleCardNavigation(isRoutine)
+    }
+  }
+
+  const handleTaskNavigation = () => {
+    navigate('/dashboard/tasks')
+  }
+
+  const handleTaskKeyDown = event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      handleTaskNavigation()
+    }
+  }
+
+  // ========================================
   // SCHEDULE / ROUTINE CARD
+  // ========================================
+
   const renderScheduleCard = (item, index, isRoutine = false) => {
     const Icon = getCategoryIcon(item.category)
 
@@ -345,8 +441,16 @@ const Dashboard = () => {
     return (
       <motion.div
         key={`${isRoutine ? 'routine' : 'schedule'}-${item._id || index}`}
-        className={`schedule-card ${status.cardClass}`}
+        className={`schedule-card ${status.cardClass} dashboard-navigable-card`}
+        role='button'
+        tabIndex={0}
+        aria-label={`Open ${isRoutine ? 'daily routine' : 'schedule'}: ${
+          item.title
+        }`}
+        onClick={() => handleCardNavigation(isRoutine)}
+        onKeyDown={event => handleCardKeyDown(event, isRoutine)}
         whileHover={{ y: -4 }}
+        whileTap={{ scale: 0.99 }}
         transition={{ duration: 0.2 }}
       >
         <div className='schedule-time'>
@@ -354,18 +458,8 @@ const Dashboard = () => {
           <span>{formatTime(item.endTime)}</span>
         </div>
 
-        <div className='schedule-timeline'>
-          <div className='schedule-timeline-dot'>
-            {item.completed ? <CircleCheck size={17} /> : <Icon size={16} />}
-          </div>
-
-          {index !==
-            (isRoutine
-              ? todayRoutines.length - 1
-              : todaySchedule.length - 1) && (
-            <div className='schedule-timeline-line' />
-          )}
-        </div>
+        {/* Keep timeline column for original card alignment */}
+        <div className='schedule-timeline' aria-hidden='true' />
 
         <div className='schedule-details'>
           <div
@@ -401,6 +495,10 @@ const Dashboard = () => {
     )
   }
 
+  // ========================================
+  // RENDER
+  // ========================================
+
   return (
     <div className='dashboard-layout'>
       <DashboardSidebar
@@ -409,10 +507,12 @@ const Dashboard = () => {
       />
 
       <div className='dashboard-main'>
-        <DashboardNavbar openSidebar={() => setSidebarOpen(true)} />
+        <DashboardNavbar openSidebar={() => setSidebarOpen(prev => !prev)} />
+
 
         <main className='dashboard-content'>
           {/* WELCOME SECTION */}
+
           <motion.section
             className='dashboard-welcome'
             initial={{ opacity: 0, y: 20 }}
@@ -423,7 +523,7 @@ const Dashboard = () => {
               <span className='dashboard-greeting'>STUDENT DASHBOARD</span>
 
               <h1>
-                {greeting}, {studentName}! 👋
+                {greeting}, {studentName}!
               </h1>
 
               <p>Let's make today productive and achieve your goals.</p>
@@ -436,6 +536,7 @@ const Dashboard = () => {
           </motion.section>
 
           {/* LOADING STATE */}
+
           {loading && !dashboardData ? (
             <div className='dashboard-placeholder'>
               <RefreshCw size={24} className='dashboard-loading-icon' />
@@ -445,6 +546,7 @@ const Dashboard = () => {
           ) : (
             <>
               {/* STATISTICS SECTION */}
+
               <motion.section
                 className='dashboard-stats-section'
                 initial={{ opacity: 0, y: 25 }}
@@ -475,6 +577,7 @@ const Dashboard = () => {
 
                 <div className='dashboard-stats-grid'>
                   {/* TOTAL SUBJECTS */}
+
                   <motion.div
                     className='dashboard-stat-card stat-coral'
                     whileHover={{ y: -6 }}
@@ -500,6 +603,7 @@ const Dashboard = () => {
                   </motion.div>
 
                   {/* STUDY HOURS */}
+
                   <motion.div
                     className='dashboard-stat-card stat-teal'
                     whileHover={{ y: -6 }}
@@ -525,6 +629,7 @@ const Dashboard = () => {
                   </motion.div>
 
                   {/* COMPLETED TASKS */}
+
                   <motion.div
                     className='dashboard-stat-card stat-peach'
                     whileHover={{ y: -6 }}
@@ -550,6 +655,7 @@ const Dashboard = () => {
                   </motion.div>
 
                   {/* PRODUCTIVITY */}
+
                   <motion.div
                     className='dashboard-stat-card stat-pink'
                     whileHover={{ y: -6 }}
@@ -578,6 +684,7 @@ const Dashboard = () => {
               </motion.section>
 
               {/* TODAY'S SCHEDULE */}
+
               <motion.section
                 className='dashboard-schedule-section'
                 initial={{ opacity: 0, y: 25 }}
@@ -616,6 +723,7 @@ const Dashboard = () => {
               </motion.section>
 
               {/* DAILY ROUTINE */}
+
               <motion.section
                 className='dashboard-schedule-section'
                 initial={{ opacity: 0, y: 25 }}
@@ -654,6 +762,7 @@ const Dashboard = () => {
               </motion.section>
 
               {/* UPCOMING TASKS */}
+
               <motion.section
                 className='dashboard-tasks-section'
                 initial={{ opacity: 0, y: 25 }}
@@ -683,8 +792,14 @@ const Dashboard = () => {
                         key={task._id || index}
                         className={`dashboard-task-card task-${(
                           task.priority || 'medium'
-                        ).toLowerCase()}`}
+                        ).toLowerCase()} dashboard-navigable-card`}
+                        role='button'
+                        tabIndex={0}
+                        aria-label={`Open task: ${task.title}`}
+                        onClick={handleTaskNavigation}
+                        onKeyDown={handleTaskKeyDown}
                         whileHover={{ y: -5 }}
+                        whileTap={{ scale: 0.99 }}
                         transition={{ duration: 0.2 }}
                       >
                         <div className='task-card-top'>
@@ -735,6 +850,7 @@ const Dashboard = () => {
               </motion.section>
 
               {/* WEEKLY STUDY ANALYTICS */}
+
               <motion.section
                 className='weekly-analytics glass-card'
                 initial={{ opacity: 0, y: 25 }}
@@ -759,7 +875,8 @@ const Dashboard = () => {
                     <ResponsiveContainer width='100%' height='100%'>
                       <BarChart
                         data={weeklyStudyData}
-                        margin={{ top: 15, right: 10, left: -15, bottom: 5 }}
+                        margin={{ top: 22, right: 10, left: -15, bottom: 5 }}
+                        style={{ outline: 'none' }}
                       >
                         <CartesianGrid
                           strokeDasharray='3 3'
@@ -783,15 +900,22 @@ const Dashboard = () => {
                         />
 
                         <Tooltip
-                          cursor={{
-                            fill: 'var(--soft-bg)',
-                            opacity: 0.5
-                          }}
+                          cursor={false}
                           contentStyle={{
-                            background: 'var(--card-bg)',
-                            border: '1px solid var(--border-color)',
+                            background: '#252B36',
+                            border: 'none',
+                            outline: 'none',
                             borderRadius: '12px',
-                            color: 'var(--text-color)'
+                            color: '#FFFFFF',
+                            boxShadow: '0 8px 25px rgba(0, 0, 0, 0.22)'
+                          }}
+                          labelStyle={{
+                            color: '#FFFFFF',
+                            fontWeight: 700
+                          }}
+                          itemStyle={{
+                            color: '#FF9A83',
+                            fontWeight: 600
                           }}
                           formatter={value => [`${value} hours`, 'Study Time']}
                         />
@@ -801,6 +925,9 @@ const Dashboard = () => {
                           fill='#E97860'
                           radius={[8, 8, 0, 0]}
                           maxBarSize={42}
+                          stroke='none'
+                          activeBar={false}
+                          shape={<StudyBarShape />}
                         />
                       </BarChart>
                     </ResponsiveContainer>
@@ -833,6 +960,7 @@ const Dashboard = () => {
               </motion.section>
 
               {/* TODAY'S PROGRESS */}
+
               <motion.section
                 className='dashboard-placeholder dashboard-today-progress'
                 initial={{ opacity: 0, y: 20 }}
@@ -878,6 +1006,7 @@ const Dashboard = () => {
       </div>
 
       {/* ERROR MODAL */}
+
       {modalOpen && (
         <div
           className='dashboard-modal-overlay'

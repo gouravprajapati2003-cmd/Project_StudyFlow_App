@@ -533,7 +533,7 @@ const Profile = () => {
       showModal(
         'error',
         'Password Update Failed',
-        error.response?.data?.message || 'Unable to change password.'
+        error.response?.data?.message || 'Unable to change your password.'
       )
     } finally {
       setChangingPassword(false)
@@ -695,6 +695,7 @@ const Profile = () => {
       </div>
     )
   }
+
   const sectionTitleStyle = {
     fontSize: '18px',
     fontWeight: '700',
@@ -896,6 +897,7 @@ const Profile = () => {
                   />
                 </label>
               </div>
+
               {profilePhoto && (
                 <button
                   type='button'
@@ -1100,7 +1102,7 @@ const Profile = () => {
                 )}
               </div>
             ) : (
-              <form onSubmit={handleProfileSubmit}>
+              <form id='profile-edit-form' onSubmit={handleProfileSubmit}>
                 <div
                   style={{
                     display: 'grid',
@@ -1150,58 +1152,6 @@ const Profile = () => {
                     '+919876543210',
                     <Phone size={17} />
                   )}
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'flex-end',
-                    flexWrap: 'wrap',
-                    gap: '10px',
-                    marginTop: '25px'
-                  }}
-                >
-                  <button
-                    type='button'
-                    onClick={handleCancelEdit}
-                    disabled={saving}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      padding: '12px 19px',
-                      borderRadius: '11px',
-                      border: `1px solid ${colors.border}`,
-                      background: colors.card,
-                      color: colors.text,
-                      fontWeight: 650,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <XCircle size={17} />
-                    Cancel
-                  </button>
-
-                  <button
-                    type='submit'
-                    disabled={saving}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      padding: '12px 21px',
-                      borderRadius: '11px',
-                      border: 'none',
-                      background: colors.primary,
-                      color: '#FFFFFF',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      opacity: saving ? 0.7 : 1
-                    }}
-                  >
-                    <Save size={17} />
-                    {saving ? 'Saving...' : 'Save Profile'}
-                  </button>
                 </div>
               </form>
             )}
@@ -1314,6 +1264,66 @@ const Profile = () => {
                   'e.g. 2026-2027',
                   <CalendarDays size={17} />
                 )}
+              </div>
+            )}
+
+            {/* SAVE AND CANCEL BUTTONS */}
+
+            {isEditing && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  marginTop: '28px',
+                  paddingTop: '22px',
+                  borderTop: `1px solid ${colors.border}`
+                }}
+              >
+                <button
+                  type='button'
+                  onClick={handleCancelEdit}
+                  disabled={saving}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '12px 19px',
+                    borderRadius: '11px',
+                    border: `1px solid ${colors.border}`,
+                    background: colors.card,
+                    color: colors.text,
+                    fontWeight: 650,
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    opacity: saving ? 0.7 : 1
+                  }}
+                >
+                  <XCircle size={17} />
+                  Cancel
+                </button>
+
+                <button
+                  type='submit'
+                  form='profile-edit-form'
+                  disabled={saving}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '12px 21px',
+                    borderRadius: '11px',
+                    border: 'none',
+                    background: colors.primary,
+                    color: '#FFFFFF',
+                    fontWeight: 700,
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    opacity: saving ? 0.7 : 1
+                  }}
+                >
+                  <Save size={17} />
+                  {saving ? 'Saving...' : 'Save Profile'}
+                </button>
               </div>
             )}
           </section>
