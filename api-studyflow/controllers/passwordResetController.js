@@ -574,13 +574,13 @@ const sendMobileResetOtp = async (req, res) => {
       message: GENERIC_MOBILE_MESSAGE
     })
   } catch (error) {
-    console.error('Send Mobile Reset OTP failed')
+  console.error('Send Mobile Reset OTP failed:', error.message)
 
-    return res.status(500).json({
-      success: false,
-      message: 'Unable to send mobile OTP'
-    })
-  }
+  return res.status(500).json({
+    success: false,
+    message: 'Unable to send mobile OTP'
+  })
+}
 }
 
 // ========================================
