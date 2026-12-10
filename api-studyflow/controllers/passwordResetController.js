@@ -18,8 +18,7 @@ const MAX_PASSWORD_BYTES = 72
 
 const GENERIC_EMAIL_MESSAGE = 'OTP will be sent on your Email Id'
 
-const GENERIC_MOBILE_MESSAGE =
-  'OTP will be sent on your Mobile Number'
+const GENERIC_MOBILE_MESSAGE = 'OTP will be sent on your Mobile Number'
 
 // ========================================
 // HELPER FUNCTIONS
@@ -210,19 +209,126 @@ const sendEmailResetOtp = async (req, res) => {
         text: `Your StudyFlow password reset OTP is ${otp}. It is valid for 5 minutes. Do not share this code.`,
 
         html: `
-          <div style="font-family:Arial,sans-serif;padding:25px">
-            <h2 style="color:#176B68">StudyFlow Password Reset</h2>
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StudyFlow Password Reset</title>
+  </head>
 
-            <p>Your verification code is:</p>
+  <body style="margin:0;padding:0;background-color:#f5f7fa;font-family:Arial,Helvetica,sans-serif;">
 
-            <h1 style="letter-spacing:8px;color:#176B68">
-              ${otp}
-            </h1>
+    <table width="100%" cellpadding="0" cellspacing="0" border="0"
+      style="background-color:#f5f7fa;padding:35px 15px;">
 
-            <p>This OTP is valid for 5 minutes.</p>
-            <p>Do not share this code with anyone.</p>
-          </div>
-        `
+      <tr>
+        <td align="center">
+
+          <table width="100%" cellpadding="0" cellspacing="0" border="0"
+            style="max-width:520px;background:#ffffff;border-radius:14px;overflow:hidden;">
+
+            <!-- Header -->
+            <tr>
+              <td align="center" style="padding:30px 20px 22px;">
+
+                <h1 style="margin:0;font-size:30px;font-weight:800;color:#E97860;">
+                  StudyFlow
+                </h1>
+
+                <p style="margin:7px 0 0;color:#64748b;font-size:13px;">
+                  Your Smart StudyFlow 
+                </p>
+
+              </td>
+            </tr>
+
+            <!-- Main Content -->
+            <tr>
+              <td style="padding:10px 30px 30px;">
+
+                <h2 style="margin:0 0 15px;text-align:center;color:#1e293b;font-size:23px;">
+                  Reset Your Password
+                </h2>
+
+                <p style="margin:0 0 25px;text-align:center;color:#64748b;font-size:14px;line-height:1.7;">
+                  We received a request to reset your StudyFlow account password.
+                  Use the verification code below to continue.
+                </p>
+
+                <!-- OTP Box -->
+                <table width="100%" cellpadding="0" cellspacing="0"
+                  style="background:#fff5f2;border:1px solid #f8d8d0;border-radius:12px;">
+
+                  <tr>
+                    <td align="center" style="padding:22px 15px;">
+
+                      <p style="margin:0 0 12px;color:#64748b;font-size:12px;font-weight:bold;letter-spacing:1.5px;">
+                        YOUR VERIFICATION CODE
+                      </p>
+
+                      <h1 style="margin:0;color:#E97860;font-size:34px;letter-spacing:9px;font-weight:800;">
+                        ${otp}
+                      </h1>
+
+                    </td>
+                  </tr>
+
+                </table>
+
+                <p style="margin:22px 0 8px;text-align:center;color:#475569;font-size:13px;">
+                  This verification code expires in <strong>5 minutes</strong>.
+                </p>
+
+                <p style="margin:0;text-align:center;color:#64748b;font-size:13px;line-height:1.6;">
+                  For your security, never share this code with anyone.
+                </p>
+
+                <!-- Security Notice -->
+                <table width="100%" cellpadding="0" cellspacing="0"
+                  style="margin-top:25px;background:#f8fafc;border-radius:8px;">
+
+                  <tr>
+                    <td style="padding:15px;">
+
+                      <p style="margin:0;color:#64748b;font-size:12px;line-height:1.7;">
+                        <strong style="color:#334155;">Didn't request this?</strong><br/>
+                        You can safely ignore this email. Your account password will remain unchanged.
+                      </p>
+
+                    </td>
+                  </tr>
+
+                </table>
+
+              </td>
+            </tr>
+
+            <!-- Footer -->
+            <tr>
+              <td align="center"
+                style="padding:20px;background:#f8fafc;border-top:1px solid #edf0f4;">
+
+                <p style="margin:0;color:#64748b;font-size:12px;">
+                  © ${new Date().getFullYear()} StudyFlow. All rights reserved.
+                </p>
+
+                <p style="margin:7px 0 0;color:#94a3b8;font-size:11px;">
+                  Your Smart StudyFlow
+                </p>
+
+              </td>
+            </tr>
+
+          </table>
+
+        </td>
+      </tr>
+    </table>
+
+  </body>
+  </html>
+`
       })
     } catch (emailError) {
       await invalidateOtp(record)
