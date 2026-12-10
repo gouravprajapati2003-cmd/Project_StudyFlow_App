@@ -1,8 +1,28 @@
+// ========================================
+// LOAD ENVIRONMENT VARIABLES FIRST
+// ========================================
+
+const path = require('path')
+const dotenv = require('dotenv')
+
+const envResult = dotenv.config({
+  path: path.join(__dirname, '.env')
+})
+
+if (envResult.error) {
+  console.error('Environment file loading failed:', envResult.error.message)
+}
+
+// ========================================
+// SENTRY
 // Sentry must be loaded before other application modules
+// ========================================
+
 const Sentry = require('./instrument')
 
-const dotenv = require('dotenv')
-dotenv.config()
+// ========================================
+// IMPORTS
+// ========================================
 
 const express = require('express')
 const cors = require('cors')
@@ -19,6 +39,10 @@ const taskRoutes = require('./routes/taskRoutes')
 const scheduleRoutes = require('./routes/scheduleRoutes')
 const dailyRoutineRoutes = require('./routes/dailyRoutineRoutes')
 const dashboardRoutes = require('./routes/dashboardRoutes')
+
+// ========================================
+// EXPRESS APP
+// ========================================
 
 const app = express()
 

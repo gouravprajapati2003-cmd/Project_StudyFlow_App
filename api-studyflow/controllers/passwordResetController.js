@@ -16,10 +16,10 @@ const RESEND_COOLDOWN = 60 * 1000
 const MAX_OTP_ATTEMPTS = 5
 const MAX_PASSWORD_BYTES = 72
 
-const GENERIC_EMAIL_MESSAGE = 'If an account exists, an OTP will be sent'
+const GENERIC_EMAIL_MESSAGE = 'OTP will be sent on your Email Id'
 
 const GENERIC_MOBILE_MESSAGE =
-  'If a verified account exists, an OTP will be sent'
+  'OTP will be sent on your Mobile Number'
 
 // ========================================
 // HELPER FUNCTIONS
