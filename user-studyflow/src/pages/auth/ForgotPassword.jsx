@@ -75,6 +75,14 @@ const ForgotPassword = () => {
     e.preventDefault()
     closeMessage()
 
+    // Mobile OTP is temporarily unavailable. Do not call the SMS API.
+    if (method === 'mobile') {
+      setInfo(
+        'Mobile OTP service is currently unavailable. Please use Email OTP to reset your password.'
+      )
+      return
+    }
+
     if (method === 'email' && !email.trim()) {
       setError('Please enter your registered email address.')
       return
