@@ -524,7 +524,7 @@ const sendMobileResetOtp = async (req, res) => {
 
     const user = await User.findOne({
       mobileNumber,
-      //mobileNumberVerified: true,
+      mobileNumberVerified: true,
       status: 'Active'
     })
 
