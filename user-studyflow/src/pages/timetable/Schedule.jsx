@@ -35,6 +35,11 @@ import {
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
+import {
+  getSchedulesOffline,
+  saveSchedulesOffline
+} from '../../services/offlineDB'
+
 import '../../styles/Schedule.css'
 
 const GOAL_KEY = 'studyflow_schedule_daily_goal'
@@ -267,6 +272,10 @@ const Schedule = () => {
   const [activities, setActivities] = useState([])
   const [isLoading, setIsLoading] = useState(true)
 
+  const [isOfflineMode, setIsOfflineMode] = useState(!navigator.onLine)
+
+  const [hasLoadedSchedules, setHasLoadedSchedules] = useState(false)
+
   const [isSaving, setIsSaving] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
 
@@ -280,6 +289,7 @@ const Schedule = () => {
   const [focusMode, setFocusMode] = useState(false)
 
   const [editingId, setEditingId] = useState(null)
+
   const [form, setForm] = useState({
     ...emptyForm,
     date: getLocalDate()
@@ -292,9 +302,24 @@ const Schedule = () => {
   const [categoryFilter, setCategoryFilter] = useState('All')
 
   /* =======================================================
-     ACCOUNT CHANGE DETECTION
+     OFFLINE STATUS
+  ======================================================= */
 
-     This also handles account changes made in another tab.
+  useEffect(() => {
+    const handleOnline = () => setIsOfflineMode(false)
+    const handleOffline = () => setIsOfflineMode(true)
+
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
+
+  /* =======================================================
+     ACCOUNT CHANGE DETECTION
   ======================================================= */
 
   useEffect(() => {
@@ -337,12 +362,7 @@ const Schedule = () => {
 
   /* =======================================================
      FETCH SCHEDULES
-
-     IMPORTANT:
-     - MongoDB is the only schedule data source.
-     - No shared LocalStorage schedule migration.
-     - Old account data is never imported into another account.
-     - Cancel stale requests after account switching.
+     API FIRST, INDEXEDDB FALLBACK
   ======================================================= */
 
   useEffect(() => {
@@ -350,8 +370,50 @@ const Schedule = () => {
 
     const fetchSchedules = async () => {
       setIsLoading(true)
+      setHasLoadedSchedules(false)
       setActivities([])
 
+      const online = navigator.onLine
+      setIsOfflineMode(!online)
+
+      // Offline: load account-specific cached schedules.
+      if (!online) {
+        try {
+          const cachedSchedules = await getSchedulesOffline(accountId)
+
+          if (cancelled) return
+
+          setActivities(cachedSchedules.map(normalizeActivity))
+
+          if (!cachedSchedules.length) {
+            setMessage({
+              type: 'warning',
+              title: 'No offline schedule available',
+              text: 'Connect to the internet to load your saved schedules.'
+            })
+          }
+        } catch (error) {
+          if (!cancelled) {
+            console.error(error)
+            setActivities([])
+
+            setMessage({
+              type: 'error',
+              title: 'Unable to load offline schedule',
+              text: 'Your saved offline schedule could not be accessed.'
+            })
+          }
+        } finally {
+          if (!cancelled) {
+            setIsLoading(false)
+            setHasLoadedSchedules(true)
+          }
+        }
+
+        return
+      }
+
+      // Online: fetch from MongoDB API.
       try {
         const response = await API.get('/schedule')
 
@@ -361,30 +423,101 @@ const Schedule = () => {
           ? response.data.schedules
           : []
 
-        setActivities(records.map(normalizeActivity))
+        const normalizedRecords = records.map(normalizeActivity)
+
+        setActivities(normalizedRecords)
+
+        try {
+          await saveSchedulesOffline(accountId, normalizedRecords)
+        } catch (cacheError) {
+          console.warn('Unable to cache schedules:', cacheError)
+        }
       } catch (error) {
         if (cancelled) return
 
-        setMessage({
-          type: 'error',
-          title: 'Unable to load schedule',
-          text:
-            error.response?.data?.message ||
-            'Please check your connection and try again.'
-        })
+        // API failed: fallback to IndexedDB.
+        try {
+          const cachedSchedules = await getSchedulesOffline(accountId)
+
+          if (cancelled) return
+
+          setActivities(cachedSchedules.map(normalizeActivity))
+
+          if (!cachedSchedules.length) {
+            setMessage({
+              type: 'error',
+              title: 'Unable to load schedule',
+              text:
+                error.response?.data?.message ||
+                'No saved offline schedules are available. Please try again when online.'
+            })
+          }
+        } catch {
+          if (!cancelled) {
+            setActivities([])
+
+            setMessage({
+              type: 'error',
+              title: 'Unable to load schedule',
+              text: 'Please check your connection and try again.'
+            })
+          }
+        }
       } finally {
         if (!cancelled) {
           setIsLoading(false)
+          setHasLoadedSchedules(true)
         }
       }
     }
 
     fetchSchedules()
 
+    // Reconnect: refresh from API.
+    const handleOnline = () => {
+      setIsOfflineMode(false)
+      fetchSchedules()
+    }
+
+    const handleOffline = async () => {
+      setIsOfflineMode(true)
+
+      try {
+        const cachedSchedules = await getSchedulesOffline(accountId)
+
+        if (cancelled) return
+
+        setActivities(cachedSchedules.map(normalizeActivity))
+
+        setHasLoadedSchedules(true)
+        setIsLoading(false)
+      } catch (error) {
+        console.error('Offline schedule loading failed:', error)
+      }
+    }
+
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+
     return () => {
       cancelled = true
+
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
     }
   }, [accountId])
+
+  /* =======================================================
+     SAVE SUCCESSFULLY LOADED SCHEDULES TO INDEXEDDB
+  ======================================================= */
+
+  useEffect(() => {
+    if (!hasLoadedSchedules || isOfflineMode) return
+
+    saveSchedulesOffline(accountId, activities).catch(error => {
+      console.warn('Unable to update schedule cache:', error)
+    })
+  }, [activities, accountId, hasLoadedSchedules, isOfflineMode])
 
   /* =======================================================
      DERIVED SCHEDULE DATA
@@ -475,6 +608,8 @@ const Schedule = () => {
   ======================================================= */
 
   const openAddModal = () => {
+    if (isOfflineMode) return
+
     setEditingId(null)
 
     setForm({
@@ -486,6 +621,8 @@ const Schedule = () => {
   }
 
   const openEditModal = schedule => {
+    if (isOfflineMode) return
+
     setEditingId(schedule.id)
 
     setForm({
@@ -536,6 +673,15 @@ const Schedule = () => {
   const handleSubmit = async event => {
     event.preventDefault()
 
+    if (!navigator.onLine || isOfflineMode) {
+      setMessage({
+        type: 'warning',
+        title: 'You are offline',
+        text: 'Adding or editing schedules is available when you are connected to the internet.'
+      })
+      return
+    }
+
     if (isSaving) return
 
     if (!form.title.trim()) {
@@ -567,9 +713,7 @@ const Schedule = () => {
       setMessage({
         type: 'warning',
         title: 'Schedule conflict',
-        text:
-          'Another schedule already exists during this time. ' +
-          'Please choose a different time slot.'
+        text: 'Another schedule already exists during this time. Please choose a different time slot.'
       })
 
       return
@@ -638,6 +782,15 @@ const Schedule = () => {
   ======================================================= */
 
   const toggleComplete = async schedule => {
+    if (!navigator.onLine || isOfflineMode) {
+      setMessage({
+        type: 'warning',
+        title: 'You are offline',
+        text: 'Schedule completion can only be updated online.'
+      })
+      return
+    }
+
     const dates = schedule.completedDates || []
 
     const payload =
@@ -675,6 +828,15 @@ const Schedule = () => {
   const confirmDelete = async () => {
     if (!deleteId || isDeleting) return
 
+    if (!navigator.onLine || isOfflineMode) {
+      setMessage({
+        type: 'warning',
+        title: 'You are offline',
+        text: 'Deleting schedules is available when you are connected to the internet.'
+      })
+      return
+    }
+
     try {
       setIsDeleting(true)
 
@@ -705,6 +867,15 @@ const Schedule = () => {
   ======================================================= */
 
   const addRoutineTemplate = async template => {
+    if (!navigator.onLine || isOfflineMode) {
+      setMessage({
+        type: 'warning',
+        title: 'You are offline',
+        text: 'Routine templates can only be added when you are connected to the internet.'
+      })
+      return
+    }
+
     const additions = template.activities.map(row => ({
       title: row[0],
       category: row[1],
@@ -730,9 +901,7 @@ const Schedule = () => {
         setMessage({
           type: 'warning',
           title: 'Routine time conflict',
-          text:
-            `Cannot add ${template.title}. "${addition.title}" ` +
-            'overlaps an existing schedule. No activities were added.'
+          text: `Cannot add ${template.title}. "${addition.title}" overlaps an existing schedule. No activities were added.`
         })
 
         return
@@ -757,14 +926,13 @@ const Schedule = () => {
       setMessage({
         type: 'success',
         title: 'Routine added successfully',
-        text:
-          `${template.title} with ${created.length} schedules ` +
-          `has been added to ${formatDate(selectedDate)}.`
+        text: `${template.title} with ${
+          created.length
+        } schedules has been added to ${formatDate(selectedDate)}.`
       })
     } catch (error) {
       setRoutineModalOpen(false)
 
-      // Refresh from MongoDB if a partial template save occurred.
       try {
         const response = await API.get('/schedule')
 
@@ -772,7 +940,11 @@ const Schedule = () => {
           ? response.data.schedules
           : []
 
-        setActivities(records.map(normalizeActivity))
+        const normalized = records.map(normalizeActivity)
+
+        setActivities(normalized)
+
+        await saveSchedulesOffline(accountId, normalized)
       } catch {
         // Keep existing UI data if refresh also fails.
       }
@@ -1068,6 +1240,8 @@ const Schedule = () => {
                 activity.completed ? 'is-completed' : ''
               }`}
               onClick={() => toggleComplete(activity)}
+              disabled={isOfflineMode}
+              title={isOfflineMode ? 'Available when online' : 'Mark complete'}
             >
               {activity.completed ? (
                 <CheckCircle2 size={16} />
@@ -1097,6 +1271,7 @@ const Schedule = () => {
                 type='button'
                 title='Edit schedule'
                 onClick={() => openEditModal(activity)}
+                disabled={isOfflineMode}
               >
                 <Pencil size={15} />
               </button>
@@ -1105,6 +1280,7 @@ const Schedule = () => {
                 type='button'
                 title='Delete schedule'
                 onClick={() => setDeleteId(activity.id)}
+                disabled={isOfflineMode}
               >
                 <Trash2 size={15} />
               </button>
@@ -1139,6 +1315,35 @@ const Schedule = () => {
         )}
 
         <main className='dashboard-content schedule-page'>
+          {/* OFFLINE NOTICE */}
+
+          {isOfflineMode && (
+            <div
+              style={{
+                padding: '12px 16px',
+                marginBottom: '20px',
+                borderRadius: '12px',
+                background: 'rgba(233, 120, 96, 0.10)',
+                border: '1px solid rgba(233, 120, 96, 0.25)',
+                color: 'var(--text-primary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px'
+              }}
+            >
+              <AlertCircle size={19} />
+
+              <div>
+                <strong>You're offline</strong>
+
+                <p style={{ margin: 0, fontSize: '13px' }}>
+                  Showing your saved schedules. Editing and other changes are
+                  disabled until you reconnect.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* PAGE HEADER */}
 
           <motion.div
@@ -1162,6 +1367,7 @@ const Schedule = () => {
                 type='button'
                 className='schedule-secondary-btn'
                 onClick={() => setRoutineModalOpen(true)}
+                disabled={isOfflineMode}
               >
                 <Sparkles size={17} />
                 Routine Templates
@@ -1171,6 +1377,7 @@ const Schedule = () => {
                 type='button'
                 className='schedule-add-btn'
                 onClick={openAddModal}
+                disabled={isOfflineMode}
               >
                 <Plus size={19} />
                 Add Schedule
@@ -1515,14 +1722,16 @@ const Schedule = () => {
                           : 'Your day is waiting to be planned. Add your first schedule or start with a routine template.'}
                       </p>
 
-                      <button
-                        type='button'
-                        onClick={openAddModal}
-                        className='empty-add-btn'
-                      >
-                        <Plus size={17} />
-                        Add Schedule
-                      </button>
+                      {!isOfflineMode && (
+                        <button
+                          type='button'
+                          onClick={openAddModal}
+                          className='empty-add-btn'
+                        >
+                          <Plus size={17} />
+                          Add Schedule
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1978,7 +2187,7 @@ const Schedule = () => {
                   <button
                     type='submit'
                     className='form-submit-btn'
-                    disabled={isSaving}
+                    disabled={isSaving || isOfflineMode}
                   >
                     {isSaving
                       ? 'Saving...'
@@ -2083,6 +2292,7 @@ const Schedule = () => {
                         type='button'
                         className='routine-use-btn'
                         onClick={() => addRoutineTemplate(template)}
+                        disabled={isOfflineMode}
                       >
                         <Plus size={16} />
                         Use This Routine
@@ -2261,7 +2471,7 @@ const Schedule = () => {
                   type='button'
                   onClick={confirmDelete}
                   className='delete-confirm-btn'
-                  disabled={isDeleting}
+                  disabled={isDeleting || isOfflineMode}
                 >
                   {isDeleting ? 'Deleting...' : 'Yes, Delete'}
                 </button>

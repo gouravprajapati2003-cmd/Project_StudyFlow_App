@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Canvas, useFrame } from '@react-three/fiber'
-import { ContactShadows, Environment } from '@react-three/drei'
+import { ContactShadows } from '@react-three/drei'
 import {
   ArrowRight,
   Play,
@@ -379,8 +379,6 @@ const HeroSection = () => {
                 scale={9}
                 blur={2.5}
               />
-
-              <Environment preset='city' />
             </Canvas>
           </motion.div>
         </div>
@@ -390,4 +388,3 @@ const HeroSection = () => {
 }
 
 export default HeroSection
-

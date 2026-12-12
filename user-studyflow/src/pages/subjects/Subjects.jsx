@@ -13,12 +13,17 @@ import {
   Users,
   CheckCircle2,
   AlertCircle,
-  AlertTriangle
+  AlertTriangle,
+  WifiOff
 } from 'lucide-react'
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
+import {
+  saveSubjectsOffline,
+  getSubjectsOffline
+} from '../../services/offlineDB'
 import '../../styles/Subjects.css'
 
 const colorOptions = [
@@ -79,7 +84,6 @@ const modalVariants = {
 const getStoredAccountId = () => {
   try {
     const stored = JSON.parse(localStorage.getItem('userData') || '{}')
-
     const user = stored.user || stored.data?.user || stored
 
     return String(user._id || user.id || user.userId || 'guest')
@@ -106,6 +110,8 @@ const Subjects = () => {
   const [subjects, setSubjects] = useState([])
   const [subjectsLoading, setSubjectsLoading] = useState(true)
 
+  const [isOfflineMode, setIsOfflineMode] = useState(() => !navigator.onLine)
+
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
 
@@ -126,7 +132,7 @@ const Subjects = () => {
     message: ''
   })
 
-  // Show success/error message.
+  // Show normal success/error messages.
   const showMessage = (type, title, message) => {
     setMessageModal({
       open: true,
@@ -141,6 +147,15 @@ const Subjects = () => {
       ...prev,
       open: false
     }))
+  }
+
+  // Save the latest subjects in IndexedDB.
+  const cacheSubjects = async (id, data) => {
+    try {
+      await saveSubjectsOffline(id, data)
+    } catch (error) {
+      console.error('Unable to cache subjects:', error)
+    }
   }
 
   // Detect account changes from another browser tab.
@@ -162,13 +177,17 @@ const Subjects = () => {
     }
   }, [])
 
-  // Load subjects belonging to the currently logged-in account.
+  // Load subjects from API and use IndexedDB when offline.
   useEffect(() => {
     let isMounted = true
 
     const loadSubjects = async () => {
       setSubjects([])
       setSubjectsLoading(true)
+
+      if (!navigator.onLine) {
+        setIsOfflineMode(true)
+      }
 
       try {
         const response = await API.get('/subjects')
@@ -177,20 +196,37 @@ const Subjects = () => {
           ? response.data.subjects
           : []
 
-        // Ignore responses belonging to an older account.
         if (!isMounted || getStoredAccountId() !== accountId) {
           return
         }
 
-        setSubjects(fetchedSubjects.map(normalizeSubject))
+        const normalizedSubjects = fetchedSubjects.map(normalizeSubject)
+
+        setSubjects(normalizedSubjects)
+        setIsOfflineMode(false)
+
+        await cacheSubjects(accountId, normalizedSubjects)
       } catch (error) {
-        if (isMounted && getStoredAccountId() === accountId) {
-          showMessage(
-            'error',
-            'Unable to Load Subjects',
-            error.response?.data?.message ||
-              'Could not load your subjects. Please check your connection and try again.'
-          )
+        if (!isMounted || getStoredAccountId() !== accountId) {
+          return
+        }
+
+        setIsOfflineMode(true)
+
+        try {
+          const cachedSubjects = await getSubjectsOffline(accountId)
+
+          if (!isMounted || getStoredAccountId() !== accountId) {
+            return
+          }
+
+          setSubjects(Array.isArray(cachedSubjects) ? cachedSubjects : [])
+        } catch (cacheError) {
+          console.error('Unable to read cached subjects:', cacheError)
+
+          if (isMounted) {
+            setSubjects([])
+          }
         }
       } finally {
         if (isMounted && getStoredAccountId() === accountId) {
@@ -199,14 +235,27 @@ const Subjects = () => {
       }
     }
 
+    const handleOffline = () => {
+      setIsOfflineMode(true)
+    }
+
+    const handleOnline = () => {
+      loadSubjects()
+    }
+
     loadSubjects()
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
 
     return () => {
       isMounted = false
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
     }
   }, [accountId])
 
-  // Search and filter subjects safely.
+  // Search subjects.
   const filteredSubjects = useMemo(() => {
     const search = searchTerm.trim().toLowerCase()
 
@@ -238,6 +287,8 @@ const Subjects = () => {
 
   // Open add modal.
   const openAddModal = () => {
+    if (isOfflineMode) return
+
     setEditingId(null)
     setSubjectForm({ ...emptyForm })
     setShowFormModal(true)
@@ -245,6 +296,8 @@ const Subjects = () => {
 
   // Open edit modal.
   const openEditModal = subject => {
+    if (isOfflineMode) return
+
     setEditingId(subject.id)
 
     setSubjectForm({
@@ -280,7 +333,7 @@ const Subjects = () => {
   const handleSubjectSubmit = async event => {
     event.preventDefault()
 
-    if (isSubmitting) return
+    if (isOfflineMode || isSubmitting) return
 
     const name = subjectForm.name.trim()
     const code = subjectForm.code.trim().toUpperCase()
@@ -341,21 +394,18 @@ const Subjects = () => {
     }
 
     const requestAccountId = accountId
+    const currentEditingId = editingId
 
     try {
       setIsSubmitting(true)
 
-      if (editingId) {
-        const currentEditingId = editingId
-
+      if (currentEditingId) {
         const response = await API.put(
           `/subjects/${currentEditingId}`,
           subjectData
         )
 
-        if (getStoredAccountId() !== requestAccountId) {
-          return
-        }
+        if (getStoredAccountId() !== requestAccountId) return
 
         const savedSubject = response.data?.subject
 
@@ -365,11 +415,12 @@ const Subjects = () => {
 
         const normalizedSubject = normalizeSubject(savedSubject)
 
-        setSubjects(prev =>
-          prev.map(subject =>
-            subject.id === currentEditingId ? normalizedSubject : subject
-          )
+        const updatedSubjects = subjects.map(subject =>
+          subject.id === currentEditingId ? normalizedSubject : subject
         )
+
+        setSubjects(updatedSubjects)
+        await cacheSubjects(requestAccountId, updatedSubjects)
 
         closeFormModal()
 
@@ -381,9 +432,7 @@ const Subjects = () => {
       } else {
         const response = await API.post('/subjects', subjectData)
 
-        if (getStoredAccountId() !== requestAccountId) {
-          return
-        }
+        if (getStoredAccountId() !== requestAccountId) return
 
         const savedSubject = response.data?.subject
 
@@ -391,7 +440,10 @@ const Subjects = () => {
           throw new Error('The server did not return the created subject.')
         }
 
-        setSubjects(prev => [...prev, normalizeSubject(savedSubject)])
+        const updatedSubjects = [...subjects, normalizeSubject(savedSubject)]
+
+        setSubjects(updatedSubjects)
+        await cacheSubjects(requestAccountId, updatedSubjects)
 
         closeFormModal()
 
@@ -405,7 +457,7 @@ const Subjects = () => {
       if (getStoredAccountId() === requestAccountId) {
         showMessage(
           'error',
-          editingId ? 'Update Failed' : 'Unable to Add Subject',
+          currentEditingId ? 'Update Failed' : 'Unable to Add Subject',
           error.response?.data?.message ||
             error.message ||
             'Something went wrong. Please try again.'
@@ -418,7 +470,7 @@ const Subjects = () => {
 
   // Delete subject.
   const handleDeleteSubject = async () => {
-    if (!deleteTarget || isDeleting) return
+    if (isOfflineMode || !deleteTarget || isDeleting) return
 
     const target = deleteTarget
     const deletedName = target.name
@@ -429,11 +481,14 @@ const Subjects = () => {
 
       await API.delete(`/subjects/${target.id}`)
 
-      if (getStoredAccountId() !== requestAccountId) {
-        return
-      }
+      if (getStoredAccountId() !== requestAccountId) return
 
-      setSubjects(prev => prev.filter(subject => subject.id !== target.id))
+      const updatedSubjects = subjects.filter(
+        subject => subject.id !== target.id
+      )
+
+      setSubjects(updatedSubjects)
+      await cacheSubjects(requestAccountId, updatedSubjects)
 
       setDeleteTarget(null)
 
@@ -467,6 +522,38 @@ const Subjects = () => {
         <DashboardNavbar openSidebar={() => setSidebarOpen(true)} />
 
         <main className='dashboard-content subjects-page'>
+          {/* OFFLINE CONNECTION BANNER */}
+          <AnimatePresence>
+            {isOfflineMode && (
+              <motion.div
+                className='subjects-offline-notice'
+                role='status'
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.25 }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '13px 16px',
+                  marginBottom: '20px',
+                  borderRadius: '12px',
+                  background: 'rgba(217, 161, 46, 0.12)',
+                  border: '1px solid rgba(217, 161, 46, 0.3)',
+                  color: 'var(--text-primary, inherit)'
+                }}
+              >
+                <WifiOff size={18} style={{ flexShrink: 0 }} />
+
+                <span>
+                  You're offline. Your saved subjects are available in read-only
+                  mode. Connect to the internet to make changes.
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* PAGE HEADER */}
           <motion.div
             className='subjects-page-header'
@@ -485,14 +572,27 @@ const Subjects = () => {
             <motion.button
               className='subjects-add-btn'
               onClick={openAddModal}
-              whileHover={{
-                y: -4,
-                scale: 1.04,
-                rotateX: 8
-              }}
-              whileTap={{
-                scale: 0.94,
-                y: 1
+              disabled={isOfflineMode}
+              whileHover={
+                !isOfflineMode
+                  ? {
+                      y: -4,
+                      scale: 1.04,
+                      rotateX: 8
+                    }
+                  : {}
+              }
+              whileTap={
+                !isOfflineMode
+                  ? {
+                      scale: 0.94,
+                      y: 1
+                    }
+                  : {}
+              }
+              style={{
+                opacity: isOfflineMode ? 0.55 : 1,
+                cursor: isOfflineMode ? 'not-allowed' : 'pointer'
               }}
             >
               <Plus size={19} />
@@ -706,11 +806,26 @@ const Subjects = () => {
                             type='button'
                             className='subject-edit-btn'
                             onClick={() => openEditModal(subject)}
-                            whileHover={{
-                              y: -3,
-                              scale: 1.04
+                            disabled={isOfflineMode}
+                            whileHover={
+                              !isOfflineMode
+                                ? {
+                                    y: -3,
+                                    scale: 1.04
+                                  }
+                                : {}
+                            }
+                            whileTap={
+                              !isOfflineMode
+                                ? {
+                                    scale: 0.94
+                                  }
+                                : {}
+                            }
+                            style={{
+                              opacity: isOfflineMode ? 0.5 : 1,
+                              cursor: isOfflineMode ? 'not-allowed' : 'pointer'
                             }}
-                            whileTap={{ scale: 0.94 }}
                           >
                             <Pencil size={15} />
                             Edit
@@ -719,12 +834,29 @@ const Subjects = () => {
                           <motion.button
                             type='button'
                             className='subject-delete-btn'
-                            onClick={() => setDeleteTarget(subject)}
-                            whileHover={{
-                              y: -3,
-                              scale: 1.04
+                            onClick={() =>
+                              !isOfflineMode && setDeleteTarget(subject)
+                            }
+                            disabled={isOfflineMode}
+                            whileHover={
+                              !isOfflineMode
+                                ? {
+                                    y: -3,
+                                    scale: 1.04
+                                  }
+                                : {}
+                            }
+                            whileTap={
+                              !isOfflineMode
+                                ? {
+                                    scale: 0.94
+                                  }
+                                : {}
+                            }
+                            style={{
+                              opacity: isOfflineMode ? 0.5 : 1,
+                              cursor: isOfflineMode ? 'not-allowed' : 'pointer'
                             }}
-                            whileTap={{ scale: 0.94 }}
                           >
                             <Trash2 size={15} />
                             Delete
@@ -758,10 +890,12 @@ const Subjects = () => {
                     <p>
                       {searchTerm
                         ? 'Try searching with another subject name or code.'
+                        : isOfflineMode
+                        ? 'No saved subjects are available offline.'
                         : 'Start by adding your first subject.'}
                     </p>
 
-                    {!searchTerm && (
+                    {!searchTerm && !isOfflineMode && (
                       <button
                         className='subjects-add-btn'
                         onClick={openAddModal}
@@ -950,7 +1084,7 @@ const Subjects = () => {
                   <motion.button
                     type='submit'
                     className='subjects-submit-btn'
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || isOfflineMode}
                     whileHover={{
                       y: -3,
                       scale: 1.03
@@ -1030,7 +1164,7 @@ const Subjects = () => {
                   type='button'
                   className='subjects-danger-btn'
                   onClick={handleDeleteSubject}
-                  disabled={isDeleting}
+                  disabled={isDeleting || isOfflineMode}
                 >
                   <Trash2 size={16} />
 

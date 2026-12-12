@@ -1,4 +1,12 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useLocation
+} from 'react-router-dom'
+
+import { useEffect, useState } from 'react'
 
 import { AuthProvider, useAuth } from './context/AuthContext'
 
@@ -24,61 +32,51 @@ import DailyRoutine from './pages/routine/DailyRoutine'
 import Analytics from './pages/analytics/Analytics'
 import Settings from './pages/settings/Settings'
 import Notifications from './pages/notifications/Notifications'
+
 import ScrollToTop from './components/common/ScrollToTop'
+import NetworkStatus from './components/common/NetworkStatus'
+import SplashScreen from './components/common/SplashScreen'
 
 // Home Page
 const HomePage = () => {
   return (
-    <div className='app-container'>
+    <>
       <Navbar />
-
-      <main>
-        <div id='home'>
-          <HeroSection />
-          <FeaturesSection />
-          <AboutSection />
-          <HowItWorks />
-          <TestimonialsSection />
-          <ContactSection />
-        </div>
-      </main>
-
+      <HeroSection />
+      <FeaturesSection />
+      <AboutSection />
+      <HowItWorks />
+      <TestimonialsSection />
+      <ContactSection />
       <Footer />
-    </div>
+    </>
   )
 }
 
-// Protected Route
+// Protected Routes
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useAuth()
 
   if (loading) {
-    return <div className='text-center py-5'>Verifying account...</div>
+    return null
   }
 
-  if (!user) {
-    return <Navigate to='/login' replace />
-  }
-
-  return children
+  return user ? children : <Navigate to='/login' replace />
 }
 
-// Public Route
+// Public Routes
 const PublicRoute = ({ children }) => {
   const { user, loading } = useAuth()
 
   if (loading) {
-    return <div className='text-center py-5'>Loading...</div>
+    return null
   }
 
-  if (user) {
-    return <Navigate to='/dashboard' replace />
-  }
-
-  return children
+  return user ? <Navigate to='/dashboard' replace /> : children
 }
 
-function AppRoutes () {
+// Application Routes
+const AppRoutes = () => {
   return (
     <Routes>
       <Route path='/' element={<HomePage />} />
@@ -196,12 +194,40 @@ function AppRoutes () {
   )
 }
 
+// Splash Screen Controller
+const AppContent = () => {
+  const { loading } = useAuth()
+  const location = useLocation()
+
+  const [splashComplete, setSplashComplete] = useState(false)
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSplashComplete(true)
+    }, 1200)
+
+    return () => clearTimeout(timer)
+  }, [])
+
+  // Splash screen only on fresh app opening at Home route
+  const isHomePage = location.pathname === '/'
+
+  if (isHomePage && (loading || !splashComplete)) {
+    return <SplashScreen />
+  }
+
+  return <AppRoutes />
+}
+
+// Main App
 function App () {
   return (
     <BrowserRouter>
-    <ScrollToTop />
+      <ScrollToTop />
+      <NetworkStatus />
+
       <AuthProvider>
-        <AppRoutes />
+        <AppContent />
       </AuthProvider>
     </BrowserRouter>
   )

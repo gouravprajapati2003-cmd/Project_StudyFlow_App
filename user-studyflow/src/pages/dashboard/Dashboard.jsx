@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 import {
   CalendarDays,
   BookOpen,
@@ -11,7 +11,6 @@ import {
   ClipboardList,
   Flag,
   ArrowUpRight,
-  //ArrowUp,
   RefreshCw,
   AlertCircle,
   X,
@@ -22,7 +21,8 @@ import {
   UserRound,
   BedDouble,
   CircleHelp,
-  ListTodo
+  ListTodo,
+  WifiOff
 } from 'lucide-react'
 
 import {
@@ -38,6 +38,25 @@ import {
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
+import {
+  getDashboardOffline,
+  saveDashboardOffline
+} from '../../services/offlineDB'
+
+// ========================================
+// ACCOUNT HELPER
+// ========================================
+
+const getStoredAccountId = () => {
+  try {
+    const stored = JSON.parse(localStorage.getItem('userData') || '{}')
+    const user = stored.user || stored.data?.user || stored
+
+    return String(user._id || user.id || user.userId || 'guest')
+  } catch {
+    return 'guest'
+  }
+}
 
 // ========================================
 // DATE & TIME HELPERS
@@ -262,6 +281,10 @@ const Dashboard = () => {
   const [error, setError] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
 
+  const [isOfflineMode, setIsOfflineMode] = useState(() => !navigator.onLine)
+
+  const [accountId, setAccountId] = useState(getStoredAccountId)
+
   const requestInFlightRef = useRef(false)
   const lastRequestAtRef = useRef(0)
 
@@ -286,12 +309,68 @@ const Dashboard = () => {
   const studentName = localStorage.getItem('userName') || 'Student'
 
   // ========================================
+  // CACHE DASHBOARD DATA
+  // ========================================
+
+  const cacheDashboardData = async (id, data) => {
+    try {
+      await saveDashboardOffline(id, data)
+    } catch (cacheError) {
+      console.error('Unable to cache dashboard:', cacheError)
+    }
+  }
+
+  // ========================================
+  // LOAD OFFLINE DASHBOARD
+  // ========================================
+
+  const loadOfflineDashboard = useCallback(async id => {
+    try {
+      const cachedData = await getDashboardOffline(id)
+
+      if (getStoredAccountId() !== id) return false
+
+      if (cachedData) {
+        setDashboardData(cachedData)
+        return true
+      }
+
+      setDashboardData(null)
+      return false
+    } catch (cacheError) {
+      console.error('Unable to load offline dashboard:', cacheError)
+
+      if (getStoredAccountId() === id) {
+        setDashboardData(null)
+      }
+
+      return false
+    }
+  }, [])
+
+  // ========================================
   // FETCH DASHBOARD DATA
   // ========================================
 
   const fetchDashboardData = useCallback(
     async (showLoader = true, force = false) => {
       if (requestInFlightRef.current) return
+
+      const requestAccountId = accountId
+
+      if (!navigator.onLine) {
+        setIsOfflineMode(true)
+
+        if (showLoader) {
+          setLoading(true)
+        }
+
+        await loadOfflineDashboard(requestAccountId)
+
+        setLoading(false)
+        setRefreshing(false)
+        return
+      }
 
       const now = Date.now()
 
@@ -315,6 +394,8 @@ const Dashboard = () => {
           params: { date: today }
         })
 
+        if (getStoredAccountId() !== requestAccountId) return
+
         if (!response.data?.success) {
           throw new Error(
             response.data?.message || 'Unable to load dashboard data'
@@ -322,37 +403,125 @@ const Dashboard = () => {
         }
 
         setDashboardData(response.data)
+        setIsOfflineMode(false)
         setModalOpen(false)
-      } catch (err) {
-        const message =
-          err.response?.data?.message ||
-          err.message ||
-          'Unable to load dashboard data. Please try again.'
 
-        setError(message)
-        setModalOpen(true)
+        await cacheDashboardData(requestAccountId, response.data)
+      } catch (err) {
+        if (getStoredAccountId() !== requestAccountId) return
+
+        if (!navigator.onLine) {
+          setIsOfflineMode(true)
+
+          const hasCachedData = await loadOfflineDashboard(requestAccountId)
+
+          if (!hasCachedData) {
+            setDashboardData(null)
+          }
+
+          setModalOpen(false)
+        } else {
+          const message =
+            err.response?.data?.message ||
+            err.message ||
+            'Unable to load dashboard data. Please try again.'
+
+          setError(message)
+
+          // Use cached data if available even when the server request fails.
+          const hasCachedData = await loadOfflineDashboard(requestAccountId)
+
+          if (!hasCachedData) {
+            setModalOpen(true)
+          } else {
+            setModalOpen(false)
+          }
+        }
       } finally {
         requestInFlightRef.current = false
         setLoading(false)
         setRefreshing(false)
       }
     },
-    [today]
+    [today, accountId, loadOfflineDashboard]
   )
 
+  // ========================================
+  // ACCOUNT CHANGE
+  // ========================================
+
   useEffect(() => {
-    fetchDashboardData(true, true)
+    const syncAccount = event => {
+      if (
+        event.key === null ||
+        event.key === 'userData' ||
+        event.key === 'userToken'
+      ) {
+        setAccountId(getStoredAccountId())
+      }
+    }
+
+    window.addEventListener('storage', syncAccount)
+
+    return () => {
+      window.removeEventListener('storage', syncAccount)
+    }
+  }, [])
+
+  // ========================================
+  // INITIAL LOAD & CONNECTION EVENTS
+  // ========================================
+
+  useEffect(() => {
+    let isMounted = true
+
+    const handleOffline = async () => {
+      if (!isMounted) return
+
+      setIsOfflineMode(true)
+      setModalOpen(false)
+
+      await loadOfflineDashboard(accountId)
+
+      if (isMounted) {
+        setLoading(false)
+        setRefreshing(false)
+      }
+    }
+
+    const handleOnline = () => {
+      if (!isMounted) return
+
+      setIsOfflineMode(false)
+
+      // Force a fresh request after reconnection.
+      lastRequestAtRef.current = 0
+      fetchDashboardData(false, true)
+    }
 
     const handleFocus = () => {
+      if (!navigator.onLine) {
+        handleOffline()
+        return
+      }
+
       fetchDashboardData(false, false)
     }
 
+    fetchDashboardData(true, true)
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
     window.addEventListener('focus', handleFocus)
 
     return () => {
+      isMounted = false
+
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
       window.removeEventListener('focus', handleFocus)
     }
-  }, [fetchDashboardData])
+  }, [fetchDashboardData, loadOfflineDashboard, accountId])
 
   // ========================================
   // DASHBOARD DATA
@@ -458,7 +627,6 @@ const Dashboard = () => {
           <span>{formatTime(item.endTime)}</span>
         </div>
 
-        {/* Keep timeline column for original card alignment */}
         <div className='schedule-timeline' aria-hidden='true' />
 
         <div className='schedule-details'>
@@ -509,8 +677,40 @@ const Dashboard = () => {
       <div className='dashboard-main'>
         <DashboardNavbar openSidebar={() => setSidebarOpen(prev => !prev)} />
 
-
         <main className='dashboard-content'>
+          {/* OFFLINE CONNECTION BANNER */}
+
+          <AnimatePresence>
+            {isOfflineMode && (
+              <motion.div
+                className='dashboard-offline-notice'
+                role='status'
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.25 }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '13px 16px',
+                  marginBottom: '20px',
+                  borderRadius: '12px',
+                  background: 'rgba(217, 161, 46, 0.12)',
+                  border: '1px solid rgba(217, 161, 46, 0.3)',
+                  color: 'var(--text-primary, inherit)'
+                }}
+              >
+                <WifiOff size={18} style={{ flexShrink: 0 }} />
+
+                <span>
+                  You're offline. Showing your saved dashboard data in read-only
+                  mode. Connect to the internet to get the latest updates.
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* WELCOME SECTION */}
 
           <motion.section
@@ -563,8 +763,16 @@ const Dashboard = () => {
                     type='button'
                     className='dashboard-refresh-btn'
                     onClick={() => fetchDashboardData(false, true)}
-                    disabled={refreshing}
-                    title='Refresh dashboard'
+                    disabled={refreshing || isOfflineMode}
+                    title={
+                      isOfflineMode
+                        ? 'Refresh unavailable while offline'
+                        : 'Refresh dashboard'
+                    }
+                    style={{
+                      opacity: isOfflineMode ? 0.5 : 1,
+                      cursor: isOfflineMode ? 'not-allowed' : 'pointer'
+                    }}
                   >
                     <RefreshCw
                       size={16}
@@ -1005,9 +1213,9 @@ const Dashboard = () => {
         </main>
       </div>
 
-      {/* ERROR MODAL */}
+      {/* ERROR MODAL - ONLINE ERRORS ONLY */}
 
-      {modalOpen && (
+      {modalOpen && !isOfflineMode && (
         <div
           className='dashboard-modal-overlay'
           onClick={() => setModalOpen(false)}
@@ -1038,7 +1246,7 @@ const Dashboard = () => {
               type='button'
               className='dashboard-modal-retry'
               onClick={() => fetchDashboardData(true, true)}
-              disabled={loading}
+              disabled={loading || isOfflineMode}
             >
               <RefreshCw size={16} />
               Try Again

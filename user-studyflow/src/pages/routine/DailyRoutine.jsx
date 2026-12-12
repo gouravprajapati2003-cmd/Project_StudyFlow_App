@@ -30,6 +30,10 @@ import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import { useTheme } from '../../context/ThemeContext'
 import API from '../../services/api'
+import {
+  getDailyRoutinesOffline,
+  saveDailyRoutinesOffline
+} from '../../services/offlineDB'
 import '../../styles/DailyRoutine.css'
 
 const DAYS = [
@@ -72,17 +76,6 @@ const COLORS = {
   Sleep: '#6886C7'
 }
 
-/*
-  Get the currently logged-in account ID.
-
-  Supports common userData formats:
-  1. { _id: '...' }
-  2. { id: '...' }
-  3. { user: { _id: '...' } }
-  4. { data: { user: { _id: '...' } } }
-
-  No routine data is read from localStorage.
-*/
 const getStoredAccountId = () => {
   try {
     const storedUser = localStorage.getItem('userData')
@@ -90,9 +83,7 @@ const getStoredAccountId = () => {
     if (!storedUser) return 'guest'
 
     const parsed = JSON.parse(storedUser)
-
     const user = parsed?.data?.user || parsed?.user || parsed?.data || parsed
-
     const id = user?._id || user?.id || user?.userId
 
     return id ? String(id) : 'guest'
@@ -251,7 +242,6 @@ function DailyRoutine () {
   const { activeTheme } = useTheme()
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
-
   const [accountId, setAccountId] = useState(getStoredAccountId)
 
   const [routines, setRoutines] = useState([])
@@ -277,15 +267,19 @@ function DailyRoutine () {
   const [isDeleting, setIsDeleting] = useState(false)
   const [isApplyingTemplate, setIsApplyingTemplate] = useState(false)
 
+  const [isOfflineMode, setIsOfflineMode] = useState(!navigator.onLine)
+  const [hasLoadedRoutines, setHasLoadedRoutines] = useState(false)
+
   const showMessage = (type, title, description) => {
     setMessage({ type, title, description })
   }
 
+  const isCurrentAccount = () => {
+    return getStoredAccountId() === accountId
+  }
+
   /*
     Detect account changes from another browser tab.
-
-    Same-tab navigation generally remounts this page and initializes
-    accountId from the latest userData.
   */
   useEffect(() => {
     const handleStorageChange = event => {
@@ -306,33 +300,49 @@ function DailyRoutine () {
   }, [])
 
   /*
-    MongoDB is the ONLY source of truth.
+    Offline cache loader.
 
-    Removed:
-    - Shared localStorage routine migration.
-    - Automatic default routine creation.
-    - Global localStorage routine persistence.
-
-    The cancelled flag prevents an old account's API response
-    from replacing the currently active account's routines.
+    Cached routines are read-only. No routine data is stored in
+    localStorage; IndexedDB is used with account-wise separation.
   */
   useEffect(() => {
     let active = true
 
-    const loadRoutines = async () => {
-      setRoutines([])
-      setIsLoading(true)
+    const loadOfflineRoutines = async () => {
+      try {
+        const cachedRoutines = await getDailyRoutinesOffline(accountId)
 
-      setEditingRoutine(null)
-      setDeletingRoutine(null)
-      setShowRoutineModal(false)
-      setShowDeleteModal(false)
-      setShowTemplateModal(false)
-      setMessage(null)
+        if (!active || getStoredAccountId() !== accountId) return
+
+        setRoutines(
+          Array.isArray(cachedRoutines)
+            ? cachedRoutines.map(normalizeRoutine)
+            : []
+        )
+      } catch (error) {
+        console.error('Unable to load offline routines:', error)
+
+        if (active && getStoredAccountId() === accountId) {
+          setRoutines([])
+        }
+      } finally {
+        if (active && getStoredAccountId() === accountId) {
+          setHasLoadedRoutines(true)
+          setIsLoading(false)
+        }
+      }
+    }
+
+    const fetchRoutines = async () => {
+      setIsOfflineMode(!navigator.onLine)
+
+      if (!navigator.onLine) {
+        await loadOfflineRoutines()
+        return
+      }
 
       try {
         const response = await API.get('/daily-routines')
-
         const serverRoutines = (response.data.routines || []).map(
           normalizeRoutine
         )
@@ -340,17 +350,31 @@ function DailyRoutine () {
         if (!active || getStoredAccountId() !== accountId) return
 
         setRoutines(serverRoutines)
+        setIsOfflineMode(false)
+        setHasLoadedRoutines(true)
+
+        try {
+          await saveDailyRoutinesOffline(accountId, serverRoutines)
+        } catch (cacheError) {
+          console.warn('Unable to cache daily routines:', cacheError)
+        }
       } catch (error) {
         console.error('Daily routine fetch failed:', error)
 
         if (!active || getStoredAccountId() !== accountId) return
 
-        showMessage(
-          'error',
-          'Unable to load routines',
-          error.response?.data?.message ||
-            'Please check your connection and try again.'
-        )
+        if (!navigator.onLine || !error.response) {
+          setIsOfflineMode(true)
+          await loadOfflineRoutines()
+        } else {
+          showMessage(
+            'error',
+            'Unable to load routines',
+            error.response?.data?.message ||
+              'Please check your connection and try again.'
+          )
+          setHasLoadedRoutines(true)
+        }
       } finally {
         if (active && getStoredAccountId() === accountId) {
           setIsLoading(false)
@@ -358,12 +382,90 @@ function DailyRoutine () {
       }
     }
 
-    loadRoutines()
+    const handleOffline = async () => {
+      if (!active) return
+
+      setIsOfflineMode(true)
+      await loadOfflineRoutines()
+    }
+
+    const handleOnline = async () => {
+      if (!active) return
+
+      setIsOfflineMode(false)
+      setIsLoading(true)
+
+      try {
+        const response = await API.get('/daily-routines')
+        const serverRoutines = (response.data.routines || []).map(
+          normalizeRoutine
+        )
+
+        if (!active || getStoredAccountId() !== accountId) return
+
+        setRoutines(serverRoutines)
+        setIsOfflineMode(false)
+        setHasLoadedRoutines(true)
+
+        await saveDailyRoutinesOffline(accountId, serverRoutines)
+      } catch (error) {
+        console.error('Unable to refresh routines after reconnect:', error)
+
+        if (!active || getStoredAccountId() !== accountId) return
+
+        if (!navigator.onLine || !error.response) {
+          setIsOfflineMode(true)
+          await loadOfflineRoutines()
+        } else {
+          showMessage(
+            'error',
+            'Unable to refresh routines',
+            error.response?.data?.message ||
+              'Your previously loaded routines are still available.'
+          )
+        }
+      } finally {
+        if (active && getStoredAccountId() === accountId) {
+          setIsLoading(false)
+        }
+      }
+    }
+
+    setRoutines([])
+    setHasLoadedRoutines(false)
+    setIsLoading(true)
+
+    setEditingRoutine(null)
+    setDeletingRoutine(null)
+    setShowRoutineModal(false)
+    setShowDeleteModal(false)
+    setShowTemplateModal(false)
+    setMessage(null)
+
+    fetchRoutines()
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
 
     return () => {
       active = false
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
     }
   }, [accountId])
+
+  /*
+    Keep the latest successfully loaded routines in IndexedDB.
+    Do not write to cache while offline.
+  */
+  useEffect(() => {
+    if (!hasLoadedRoutines || isOfflineMode) return
+    if (!isCurrentAccount()) return
+
+    saveDailyRoutinesOffline(accountId, routines).catch(error => {
+      console.warn('Unable to update daily routine cache:', error)
+    })
+  }, [routines, accountId, hasLoadedRoutines, isOfflineMode])
 
   const selectedDateObject = useMemo(() => {
     const [year, month, day] = selectedDate.split('-').map(Number)
@@ -445,10 +547,6 @@ function DailyRoutine () {
     ).length
   }
 
-  const isCurrentAccount = () => {
-    return getStoredAccountId() === accountId
-  }
-
   const checkConflict = (newRoutine, excludeId = null) => {
     const newStart = timeToMinutes(newRoutine.startTime)
     const newEnd = timeToMinutes(newRoutine.endTime)
@@ -457,7 +555,6 @@ function DailyRoutine () {
       if (routine.id === excludeId) return false
 
       const routineDays = Array.isArray(routine.days) ? routine.days : []
-
       const sharesDay = routineDays.some(day => newRoutine.days.includes(day))
 
       if (!sharesDay) return false
@@ -470,19 +567,20 @@ function DailyRoutine () {
   }
 
   const openAddModal = () => {
-    setEditingRoutine(null)
+    if (isOfflineMode) return
 
+    setEditingRoutine(null)
     setForm({
       ...createEmptyForm(),
       days: [selectedDay]
     })
-
     setShowRoutineModal(true)
   }
 
   const openEditModal = routine => {
-    setEditingRoutine(routine)
+    if (isOfflineMode) return
 
+    setEditingRoutine(routine)
     setForm({
       title: routine.title,
       category: routine.category,
@@ -491,7 +589,6 @@ function DailyRoutine () {
       days: [...routine.days],
       description: routine.description || ''
     })
-
     setShowRoutineModal(true)
   }
 
@@ -521,6 +618,15 @@ function DailyRoutine () {
 
   const handleSaveRoutine = async event => {
     event.preventDefault()
+
+    if (isOfflineMode || !navigator.onLine) {
+      showMessage(
+        'warning',
+        'Offline mode',
+        'You can view routines offline. Reconnect to add or edit routines.'
+      )
+      return
+    }
 
     if (!isCurrentAccount()) {
       showMessage(
@@ -636,6 +742,15 @@ function DailyRoutine () {
   }
 
   const toggleCompletion = async routine => {
+    if (isOfflineMode || !navigator.onLine) {
+      showMessage(
+        'warning',
+        'Offline mode',
+        'Routine completion can be updated when your internet connection is restored.'
+      )
+      return
+    }
+
     if (!isCurrentAccount()) return
 
     const completedDates = routine.completedDates || []
@@ -669,11 +784,14 @@ function DailyRoutine () {
   }
 
   const confirmDelete = routine => {
+    if (isOfflineMode) return
+
     setDeletingRoutine(routine)
     setShowDeleteModal(true)
   }
 
   const handleDeleteRoutine = async () => {
+    if (isOfflineMode || !navigator.onLine) return
     if (!deletingRoutine || isDeleting) return
 
     if (!isCurrentAccount()) {
@@ -718,6 +836,15 @@ function DailyRoutine () {
   }
 
   const applyTemplate = async template => {
+    if (isOfflineMode || !navigator.onLine) {
+      showMessage(
+        'warning',
+        'Offline mode',
+        'Reconnect to the internet to apply a routine template.'
+      )
+      return
+    }
+
     if (isApplyingTemplate) return
 
     if (!isCurrentAccount()) {
@@ -801,10 +928,6 @@ function DailyRoutine () {
     } catch (error) {
       if (!isCurrentAccount()) return
 
-      /*
-        If some requests succeeded before a later request failed,
-        fetch the actual database state instead of assuming all failed.
-      */
       try {
         const response = await API.get('/daily-routines')
 
@@ -900,6 +1023,24 @@ function DailyRoutine () {
         />
 
         <div className='dashboard-content daily-routine-page'>
+          {isOfflineMode && (
+            <div
+              role='status'
+              style={{
+                padding: '12px 16px',
+                marginBottom: '18px',
+                borderRadius: '10px',
+                background: 'rgba(233, 120, 96, 0.10)',
+                border: '1px solid rgba(233, 120, 96, 0.25)',
+                color: 'var(--text-primary, #333)',
+                fontSize: '14px'
+              }}
+            >
+              <strong>You're offline.</strong> Showing saved routines in
+              read-only mode. Reconnect to add, edit, delete or update progress.
+            </div>
+          )}
+
           {isLoading && (
             <div className='routine-loading-state' role='status'>
               Loading your routines...
@@ -908,8 +1049,9 @@ function DailyRoutine () {
 
           {!isLoading && routines.length === 0 && (
             <div className='routine-account-empty-hint'>
-              Your routine list is empty. Create a routine or choose a template
-              to get started.
+              {isOfflineMode
+                ? 'No saved routines are available offline. Connect to the internet to load your routines.'
+                : 'Your routine list is empty. Create a routine or choose a template to get started.'}
             </div>
           )}
 
@@ -934,8 +1076,9 @@ function DailyRoutine () {
             <div className='routine-header-actions'>
               <button
                 className='routine-template-button'
-                onClick={() => setShowTemplateModal(true)}
-                disabled={isLoading || isApplyingTemplate}
+                onClick={() => !isOfflineMode && setShowTemplateModal(true)}
+                disabled={isOfflineMode || isLoading || isApplyingTemplate}
+                title={isOfflineMode ? 'Available when online' : 'Use template'}
               >
                 <Sparkles size={17} />
                 Use Template
@@ -944,7 +1087,8 @@ function DailyRoutine () {
               <button
                 className='routine-primary-button'
                 onClick={openAddModal}
-                disabled={isLoading}
+                disabled={isOfflineMode || isLoading}
+                title={isOfflineMode ? 'Available when online' : 'Add routine'}
               >
                 <Plus size={18} />
                 Add Routine
@@ -1253,8 +1397,11 @@ function DailyRoutine () {
                               completed ? 'done' : ''
                             }`}
                             onClick={() => toggleCompletion(routine)}
+                            disabled={isOfflineMode}
                             title={
-                              completed
+                              isOfflineMode
+                                ? 'Available when online'
+                                : completed
                                 ? 'Mark as incomplete'
                                 : 'Mark as complete'
                             }
@@ -1264,7 +1411,12 @@ function DailyRoutine () {
 
                           <button
                             onClick={() => openEditModal(routine)}
-                            title='Edit routine'
+                            disabled={isOfflineMode}
+                            title={
+                              isOfflineMode
+                                ? 'Available when online'
+                                : 'Edit routine'
+                            }
                           >
                             <Edit3 size={16} />
                           </button>
@@ -1272,7 +1424,12 @@ function DailyRoutine () {
                           <button
                             className='delete'
                             onClick={() => confirmDelete(routine)}
-                            title='Delete routine'
+                            disabled={isOfflineMode}
+                            title={
+                              isOfflineMode
+                                ? 'Available when online'
+                                : 'Delete routine'
+                            }
                           >
                             <Trash2 size={16} />
                           </button>
@@ -1290,17 +1447,20 @@ function DailyRoutine () {
                   <h3>No routines planned</h3>
 
                   <p>
-                    Add a routine or choose a ready-made template to organize
-                    this day.
+                    {isOfflineMode
+                      ? 'No saved routines are available for this day.'
+                      : 'Add a routine or choose a ready-made template to organize this day.'}
                   </p>
 
-                  <button
-                    className='routine-primary-button'
-                    onClick={openAddModal}
-                  >
-                    <Plus size={17} />
-                    Create routine
-                  </button>
+                  {!isOfflineMode && (
+                    <button
+                      className='routine-primary-button'
+                      onClick={openAddModal}
+                    >
+                      <Plus size={17} />
+                      Create routine
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1348,7 +1508,7 @@ function DailyRoutine () {
 
       <AnimatePresence>
         {/* ADD / EDIT ROUTINE MODAL */}
-        {showRoutineModal && (
+        {showRoutineModal && !isOfflineMode && (
           <motion.div
             className='routine-modal-backdrop'
             initial={{ opacity: 0 }}
@@ -1568,7 +1728,7 @@ function DailyRoutine () {
                   <button
                     type='submit'
                     className='routine-primary-button'
-                    disabled={isSaving}
+                    disabled={isSaving || isOfflineMode}
                   >
                     <Save size={17} />
 
@@ -1585,7 +1745,7 @@ function DailyRoutine () {
         )}
 
         {/* DELETE CONFIRMATION MODAL */}
-        {showDeleteModal && (
+        {showDeleteModal && !isOfflineMode && (
           <motion.div
             className='routine-modal-backdrop'
             initial={{ opacity: 0 }}
@@ -1620,7 +1780,7 @@ function DailyRoutine () {
                 <button
                   className='routine-delete-confirm'
                   onClick={handleDeleteRoutine}
-                  disabled={isDeleting}
+                  disabled={isDeleting || isOfflineMode}
                 >
                   <Trash2 size={16} />
                   {isDeleting ? 'Deleting...' : 'Delete'}
@@ -1631,7 +1791,7 @@ function DailyRoutine () {
         )}
 
         {/* TEMPLATE MODAL */}
-        {showTemplateModal && (
+        {showTemplateModal && !isOfflineMode && (
           <motion.div
             className='routine-modal-backdrop'
             initial={{ opacity: 0 }}

@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useTheme } from '../../context/ThemeContext'
@@ -19,12 +20,21 @@ import {
   Moon,
   BriefcaseBusiness,
   Sparkles,
-  RefreshCw
+  RefreshCw,
+  WifiOff
 } from 'lucide-react'
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
+
+import {
+  getSchedulesOffline,
+  saveSchedulesOffline,
+  getDailyRoutinesOffline,
+  saveDailyRoutinesOffline
+} from '../../services/offlineDB'
+
 import '../../styles/Analytics.css'
 
 const DAY_NAMES = [
@@ -37,7 +47,6 @@ const DAY_NAMES = [
   'saturday'
 ]
 
-// Get local date in YYYY-MM-DD format.
 const getLocalDate = (date = new Date()) => {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -46,7 +55,6 @@ const getLocalDate = (date = new Date()) => {
   return `${year}-${month}-${day}`
 }
 
-// Safely convert date values to local Date objects.
 const parseDate = value => {
   if (!value) return null
 
@@ -57,7 +65,6 @@ const parseDate = value => {
   }
 
   const dateString = String(value).slice(0, 10)
-
   const match = dateString.match(/^(\d{4})-(\d{2})-(\d{2})$/)
 
   if (!match) return null
@@ -112,7 +119,6 @@ const getWeekDates = date => {
   })
 }
 
-// Extract arrays from supported API response formats.
 const extractArray = (response, preferredKeys = []) => {
   const body = response?.data
 
@@ -143,7 +149,6 @@ const extractArray = (response, preferredKeys = []) => {
   throw new Error('Invalid analytics data received from server.')
 }
 
-// Convert HH:mm into minutes.
 const timeToMinutes = value => {
   if (typeof value !== 'string') return null
 
@@ -161,10 +166,8 @@ const timeToMinutes = value => {
   return hours * 60 + minutes
 }
 
-// Calculate activity duration in hours.
 const getDuration = item => {
   const start = item.startTime || item.start || item.from
-
   const end = item.endTime || item.end || item.to
 
   if (start && end) {
@@ -177,12 +180,10 @@ const getDuration = item => {
 
     let difference = endMinutes - startMinutes
 
-    // Support activities crossing midnight.
     if (difference < 0) {
       difference += 24 * 60
     }
 
-    // Ignore invalid or zero-length activities.
     if (difference <= 0) return 0
 
     return difference / 60
@@ -194,11 +195,9 @@ const getDuration = item => {
     return 0
   }
 
-  // Duration fields without start/end times are treated as minutes.
   return duration / 60
 }
 
-// Normalize activity categories.
 const getCategory = item => {
   const category = String(
     item.category || item.type || item.activityType || 'Other'
@@ -221,7 +220,6 @@ const getCategory = item => {
   }
 
   if (category.includes('break')) return 'Break'
-
   if (category.includes('sleep')) return 'Sleep'
 
   if (category.includes('meal') || category.includes('food')) {
@@ -263,7 +261,6 @@ const matchesWeekday = (days, date) => {
   })
 }
 
-// Check whether an activity occurs on a particular date.
 const occursOnDate = (item, date) => {
   if (!item || !(date instanceof Date)) return false
 
@@ -276,12 +273,9 @@ const occursOnDate = (item, date) => {
 
   const endDate = parseDate(item.endDate || item.repeatUntil || item.until)
 
-  // Do not count activities outside their configured date range.
   if (startDate && date < startDate) return false
   if (endDate && date > endDate) return false
 
-  // Daily Routine uses selected weekday numbers:
-  // Sunday = 0, Monday = 1 ... Saturday = 6.
   if (item.source === 'routine') {
     return matchesWeekday(getRepeatDays(item), date)
   }
@@ -308,11 +302,9 @@ const occursOnDate = (item, date) => {
     return itemDate ? itemDate.getDate() === date.getDate() : false
   }
 
-  // One-time activity.
   return getDateString(getDateValue(item)) === dateKey
 }
 
-// Check completion for a particular date.
 const isCompleted = (item, date) => {
   if (!item) return false
 
@@ -332,8 +324,6 @@ const isCompleted = (item, date) => {
     return true
   }
 
-  // Daily Routine completion is date-specific.
-  // Do not use a global completed flag for recurring routines.
   if (item.source === 'routine') {
     return false
   }
@@ -363,11 +353,13 @@ const categoryConfig = {
   Break: { icon: Coffee, color: '#D9A441' },
   Sleep: { icon: Moon, color: '#8D83CB' },
   Meals: { icon: Coffee, color: '#D98A57' },
-  Personal: { icon: BriefcaseBusiness, color: '#5598C6' },
+  Personal: {
+    icon: BriefcaseBusiness,
+    color: '#5598C6'
+  },
   Other: { icon: Activity, color: '#9295A3' }
 }
 
-// Resolve account identity to prevent stale responses after account changes.
 const getAccountKey = () => {
   try {
     const storedUser = JSON.parse(localStorage.getItem('userData') || '{}')
@@ -378,7 +370,7 @@ const getAccountKey = () => {
 
     if (userId) return String(userId)
   } catch {
-    // Fall back to the active authentication token.
+    // Use authentication token as fallback.
   }
 
   return localStorage.getItem('userToken') || 'guest'
@@ -398,9 +390,16 @@ const Analytics = () => {
 
   const [accountKey, setAccountKey] = useState(getAccountKey)
 
+  const [isOfflineMode, setIsOfflineMode] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  )
+
+  // Only show a message while the browser is offline.
+  const [connectionMessage, setConnectionMessage] = useState(false)
+
   const requestIdRef = useRef(0)
 
-  // Listen for account changes in another browser tab.
+  // Keep account identity updated across browser tabs.
   useEffect(() => {
     const handleStorageChange = event => {
       if (
@@ -419,76 +418,232 @@ const Analytics = () => {
     }
   }, [])
 
-  const fetchAnalyticsData = useCallback(async () => {
-    const currentRequestId = ++requestIdRef.current
-    const requestedAccount = accountKey
+  // Load cached data when offline.
+  const loadOfflineAnalytics = useCallback(
+    async (requestedAccount, currentRequestId) => {
+      try {
+        const [cachedSchedule, cachedRoutines] = await Promise.all([
+          getSchedulesOffline(requestedAccount),
+          getDailyRoutinesOffline(requestedAccount)
+        ])
 
-    setLoading(true)
-    setLoadError('')
+        if (
+          currentRequestId !== requestIdRef.current ||
+          requestedAccount !== getAccountKey()
+        ) {
+          return
+        }
 
-    try {
-      const [scheduleResponse, routineResponse] = await Promise.all([
-        API.get('/schedule'),
-        API.get('/daily-routines')
-      ])
+        const scheduleItems = Array.isArray(cachedSchedule)
+          ? cachedSchedule
+          : []
 
-      const scheduleItems = extractArray(scheduleResponse, [
-        'schedule',
-        'schedules',
-        'activities'
-      ])
+        const routineItems = Array.isArray(cachedRoutines)
+          ? cachedRoutines
+          : []
 
-      const routineItems = extractArray(routineResponse, [
-        'routines',
-        'dailyRoutines'
-      ])
+        setSchedule(scheduleItems)
+        setRoutines(routineItems)
 
-      // Ignore responses belonging to an old account or request.
-      if (
-        currentRequestId !== requestIdRef.current ||
-        requestedAccount !== getAccountKey()
-      ) {
+        const currentlyOffline =
+          typeof navigator !== 'undefined' && !navigator.onLine
+
+        setIsOfflineMode(currentlyOffline)
+        setConnectionMessage(currentlyOffline)
+
+        if (!scheduleItems.length && !routineItems.length) {
+          const message = currentlyOffline
+            ? 'No saved analytics data is available offline. Connect to the internet once to load and save your data.'
+            : 'Unable to refresh analytics. Please try again.'
+
+          setLoadError(message)
+        } else {
+          setLoadError('')
+        }
+      } catch (error) {
+        console.error('Offline analytics cache error:', error)
+
+        if (
+          currentRequestId !== requestIdRef.current ||
+          requestedAccount !== getAccountKey()
+        ) {
+          return
+        }
+
+        setSchedule([])
+        setRoutines([])
+
+        const currentlyOffline =
+          typeof navigator !== 'undefined' && !navigator.onLine
+
+        setIsOfflineMode(currentlyOffline)
+        setConnectionMessage(currentlyOffline)
+
+        setLoadError(
+          currentlyOffline
+            ? 'Unable to load saved analytics data. Please reconnect to the internet and try again.'
+            : 'Unable to load analytics data. Please try again.'
+        )
+      } finally {
+        if (
+          currentRequestId === requestIdRef.current &&
+          requestedAccount === getAccountKey()
+        ) {
+          setLoading(false)
+        }
+      }
+    },
+    []
+  )
+
+  // Fetch fresh data online and save it to IndexedDB.
+  const fetchAnalyticsData = useCallback(
+    async (forceOffline = false) => {
+      const currentRequestId = ++requestIdRef.current
+      const requestedAccount = accountKey
+
+      setLoading(true)
+      setLoadError('')
+
+      const offline =
+        forceOffline ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+
+      if (offline) {
+        setIsOfflineMode(true)
+        setConnectionMessage(true)
+
+        await loadOfflineAnalytics(requestedAccount, currentRequestId)
         return
       }
 
-      setSchedule(scheduleItems)
-      setRoutines(routineItems)
-    } catch (error) {
-      console.error('Analytics data loading error:', error)
+      try {
+        const [scheduleResponse, routineResponse] = await Promise.all([
+          API.get('/schedule'),
+          API.get('/daily-routines')
+        ])
 
-      if (
-        currentRequestId !== requestIdRef.current ||
-        requestedAccount !== getAccountKey()
-      ) {
-        return
+        const scheduleItems = extractArray(scheduleResponse, [
+          'schedule',
+          'schedules',
+          'activities'
+        ])
+
+        const routineItems = extractArray(routineResponse, [
+          'routines',
+          'dailyRoutines'
+        ])
+
+        if (
+          currentRequestId !== requestIdRef.current ||
+          requestedAccount !== getAccountKey()
+        ) {
+          return
+        }
+
+        setSchedule(scheduleItems)
+        setRoutines(routineItems)
+        setIsOfflineMode(false)
+        setConnectionMessage(false)
+        setLoadError('')
+
+        // Save fresh server data for future offline viewing.
+        const cacheResults = await Promise.allSettled([
+          saveSchedulesOffline(requestedAccount, scheduleItems),
+          saveDailyRoutinesOffline(requestedAccount, routineItems)
+        ])
+
+        cacheResults.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            console.warn(
+              index === 0
+                ? 'Unable to cache schedule data:'
+                : 'Unable to cache daily routine data:',
+              result.reason
+            )
+          }
+        })
+      } catch (error) {
+        console.error('Analytics data loading error:', error)
+
+        if (
+          currentRequestId !== requestIdRef.current ||
+          requestedAccount !== getAccountKey()
+        ) {
+          return
+        }
+
+        // If the browser is actually offline, show the offline message.
+        const currentlyOffline =
+          typeof navigator !== 'undefined' && !navigator.onLine
+
+        setIsOfflineMode(currentlyOffline)
+        setConnectionMessage(currentlyOffline)
+
+        // Use account-specific IndexedDB cache.
+        await loadOfflineAnalytics(requestedAccount, currentRequestId)
+      } finally {
+        if (
+          currentRequestId === requestIdRef.current &&
+          requestedAccount === getAccountKey()
+        ) {
+          setLoading(false)
+        }
       }
+    },
+    [accountKey, loadOfflineAnalytics]
+  )
 
-      setLoadError(
-        error.response?.data?.message ||
-          error.message ||
-          'Unable to load your analytics data. Please try again.'
-      )
-    } finally {
-      if (
-        currentRequestId === requestIdRef.current &&
-        requestedAccount === getAccountKey()
-      ) {
-        setLoading(false)
-      }
-    }
-  }, [accountKey])
-
+  // Load data when the account changes.
   useEffect(() => {
-    // Clear old account data immediately.
     setSchedule([])
     setRoutines([])
     setLoading(true)
     setLoadError('')
 
+    const currentlyOffline =
+      typeof navigator !== 'undefined' && !navigator.onLine
+
+    setIsOfflineMode(currentlyOffline)
+    setConnectionMessage(currentlyOffline)
+
     fetchAnalyticsData()
 
     return () => {
       requestIdRef.current += 1
+    }
+  }, [fetchAnalyticsData])
+
+  // Automatically switch between online and offline modes.
+  useEffect(() => {
+    const handleOffline = () => {
+      setIsOfflineMode(true)
+      setConnectionMessage(true)
+
+      fetchAnalyticsData(true)
+    }
+
+    const handleOnline = () => {
+      setIsOfflineMode(false)
+
+      // Remove offline message immediately.
+      setConnectionMessage(false)
+
+      // Refresh analytics with latest server data.
+      fetchAnalyticsData(false)
+    }
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+
+    // Handle page opening when already offline.
+    if (!navigator.onLine) {
+      handleOffline()
+    }
+
+    return () => {
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
     }
   }, [fetchAnalyticsData])
 
@@ -591,10 +746,8 @@ const Analytics = () => {
       .filter(item => item.hours > 0)
 
     const todayKey = getLocalDate(new Date())
-
     const todayData = dailyData.find(day => day.key === todayKey)
 
-    // Previous week comparison.
     const previousDates = getWeekDates(
       new Date(
         weekDates[0].getFullYear(),
@@ -707,13 +860,77 @@ const Analytics = () => {
             </div>
           </motion.div>
 
+          {/* AUTOMATIC OFFLINE MESSAGE */}
+          {connectionMessage && !navigator.onLine && (
+            <motion.div
+              className='analytics-connection-message'
+              role='status'
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
+                width: '100%',
+                padding: '14px 16px',
+                marginBottom: '20px',
+                borderRadius: '12px',
+                borderLeft: '4px solid #D9A441',
+                background:
+                  activeTheme === 'dark' ? '#44351E' : '#FFF6E5',
+                color: activeTheme === 'dark' ? '#F6D99B' : '#805B16'
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  color: '#D9A441'
+                }}
+              >
+                <WifiOff size={21} />
+              </div>
+
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <strong
+                  style={{
+                    display: 'block',
+                    fontSize: '14px',
+                    fontWeight: 700,
+                    marginBottom: '3px'
+                  }}
+                >
+                  You're Offline
+                </strong>
+
+                <span
+                  style={{
+                    display: 'block',
+                    fontSize: '13px',
+                    lineHeight: 1.5
+                  }}
+                >
+                  Your internet connection is unavailable. You can still view
+                  your previously saved analytics data. Fresh data will load
+                  when you reconnect.
+                </span>
+              </div>
+            </motion.div>
+          )}
+
           {loading ? (
             <div className='analytics-empty-state'>
               <RefreshCw size={30} className='analytics-loading-icon' />
 
               <strong>Loading your analytics...</strong>
 
-              <p>Fetching your schedule and daily routine data.</p>
+              <p>
+                {isOfflineMode
+                  ? 'Loading your saved schedule and daily routine data.'
+                  : 'Fetching your schedule and daily routine data.'}
+              </p>
             </div>
           ) : loadError ? (
             <div className='analytics-empty-state'>
@@ -726,10 +943,11 @@ const Analytics = () => {
               <button
                 type='button'
                 className='analytics-retry-button'
-                onClick={fetchAnalyticsData}
+                onClick={() => fetchAnalyticsData()}
+                disabled={isOfflineMode}
               >
                 <RefreshCw size={15} />
-                Try again
+                {isOfflineMode ? 'Offline' : 'Try again'}
               </button>
             </div>
           ) : (
@@ -1104,8 +1322,10 @@ const Analytics = () => {
 
                 <span>
                   Analytics is calculated from your saved Schedule and Daily
-                  Routine data fetched securely from your account. Study hours
-                  are calculated using activity start and end times.
+                  Routine data. Study hours are calculated using activity start
+                  and end times.
+                  {isOfflineMode &&
+                    ' Currently showing your saved offline data.'}
                 </span>
               </div>
             </>

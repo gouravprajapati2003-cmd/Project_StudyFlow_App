@@ -22,7 +22,8 @@ import {
   CalendarDays,
   Pencil,
   XCircle,
-  Trash2
+  Trash2,
+  WifiOff
 } from 'lucide-react'
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
@@ -30,6 +31,7 @@ import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import { useAuth } from '../../context/AuthContext'
 import { useTheme } from '../../context/ThemeContext'
 import API from '../../services/api'
+import { getProfileOffline, saveProfileOffline } from '../../services/offlineDB'
 
 // ---------------- IMAGE CROP HELPERS ----------------
 
@@ -77,22 +79,52 @@ const getCroppedImg = async (imageSrc, pixelCrop) => {
   })
 }
 
+// ---------------- ACCOUNT HELPER ----------------
+
+const getStoredAccountId = user => {
+  if (user?._id || user?.id || user?.userId) {
+    return String(user._id || user.id || user.userId)
+  }
+
+  try {
+    const storedUser = JSON.parse(localStorage.getItem('userData') || '{}')
+    const account =
+      storedUser?.user ||
+      storedUser?.data?.user ||
+      storedUser?.data ||
+      storedUser
+
+    const id = account?._id || account?.id || account?.userId
+
+    if (id) return String(id)
+  } catch (error) {
+    console.error('Unable to read account information:', error)
+  }
+
+  return localStorage.getItem('userEmail') || 'guest'
+}
+
 // ---------------- MAIN COMPONENT ----------------
 
 const Profile = () => {
   const navigate = useNavigate()
   const { user, setUser } = useAuth()
   const { activeTheme } = useTheme()
+
+  const accountId = getStoredAccountId(user)
+
   const [removingPhoto, setRemovingPhoto] = useState(false)
-
-  const isDark = activeTheme === 'dark'
-
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [changingPassword, setChangingPassword] = useState(false)
+
+  // Offline mode
+  const [isOfflineMode, setIsOfflineMode] = useState(() => !navigator.onLine)
+
+  const isDark = activeTheme === 'dark'
 
   // Edit mode
   const [isEditing, setIsEditing] = useState(false)
@@ -225,44 +257,126 @@ const Profile = () => {
     }
   }
 
-  // ---------------- FETCH PROFILE ----------------
+  // ---------------- PROFILE CACHE ----------------
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      try {
-        const response = await API.get('/auth/me')
-        const userData = response.data.user
+  const updateProfileCache = async profile => {
+    try {
+      if (!accountId || accountId === 'guest') return
 
-        const details = {
-          firstName: userData.firstName || '',
-          lastName: userData.lastName || '',
-          email: userData.email || '',
-          mobileNumber: userData.mobileNumber || '',
-          educationType: userData.educationType || 'Self Study',
-          institution: userData.institution || '',
-          course: userData.course || '',
-          className: userData.className || '',
-          semester: userData.semester || '',
-          academicYear: userData.academicYear || ''
-        }
+      await saveProfileOffline(accountId, profile)
+    } catch (error) {
+      console.error('Unable to save profile offline:', error)
+    }
+  }
 
-        setFormData(details)
-        setOriginalData(details)
-        setProfilePhoto(userData.profilePhoto || '')
-
-        updateUserStorage(userData)
-      } catch (error) {
-        showModal(
-          'error',
-          'Profile Loading Failed',
-          error.response?.data?.message || 'Unable to load your profile.'
-        )
-      } finally {
-        setLoading(false)
-      }
+  const applyProfileData = userData => {
+    const details = {
+      firstName: userData.firstName || '',
+      lastName: userData.lastName || '',
+      email: userData.email || '',
+      mobileNumber: userData.mobileNumber || '',
+      educationType: userData.educationType || 'Self Study',
+      institution: userData.institution || '',
+      course: userData.course || '',
+      className: userData.className || '',
+      semester: userData.semester || '',
+      academicYear: userData.academicYear || ''
     }
 
+    setFormData(details)
+    setOriginalData(details)
+    setProfilePhoto(userData.profilePhoto || '')
+  }
+
+  // ---------------- FETCH PROFILE ----------------
+
+  const fetchProfile = async () => {
+    try {
+      const response = await API.get('/auth/me')
+      const userData = response.data.user
+
+      if (!userData) {
+        throw new Error('Profile information was not returned by the server.')
+      }
+
+      applyProfileData(userData)
+      updateUserStorage(userData)
+
+      await updateProfileCache(userData)
+
+      setIsOfflineMode(false)
+      setIsEditing(false)
+    } catch (error) {
+      console.error('Profile fetch failed:', error)
+
+      const isNetworkError = !navigator.onLine || !error.response
+
+      if (isNetworkError) {
+        setIsOfflineMode(true)
+
+        try {
+          const cachedProfile = await getProfileOffline(accountId)
+
+          if (cachedProfile) {
+            applyProfileData(cachedProfile)
+          } else {
+            setFormData({
+              firstName: '',
+              lastName: '',
+              email: user?.email || '',
+              mobileNumber: '',
+              educationType: 'Self Study',
+              institution: '',
+              course: '',
+              className: '',
+              semester: '',
+              academicYear: ''
+            })
+
+            setProfilePhoto(user?.profilePhoto || '')
+          }
+        } catch (cacheError) {
+          console.error('Unable to load cached profile:', cacheError)
+        }
+
+        setIsEditing(false)
+        return
+      }
+
+      showModal(
+        'error',
+        'Profile Loading Failed',
+        error.response?.data?.message ||
+          error.message ||
+          'Unable to load your profile.'
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // ---------------- INITIAL LOAD + CONNECTION ----------------
+
+  useEffect(() => {
     fetchProfile()
+
+    const handleOffline = () => {
+      setIsOfflineMode(true)
+      setIsEditing(false)
+      setImageSrc(null)
+    }
+
+    const handleOnline = () => {
+      fetchProfile()
+    }
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+
+    return () => {
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
+    }
   }, [])
 
   // ---------------- EDIT PROFILE ----------------
@@ -277,6 +391,8 @@ const Profile = () => {
   }
 
   const handleEdit = () => {
+    if (isOfflineMode || !navigator.onLine) return
+
     setOriginalData({ ...formData })
     setIsEditing(true)
   }
@@ -291,6 +407,8 @@ const Profile = () => {
 
   const handleProfileSubmit = async e => {
     e.preventDefault()
+
+    if (isOfflineMode || !navigator.onLine) return
 
     setSaving(true)
 
@@ -315,6 +433,7 @@ const Profile = () => {
       }
 
       updateUserStorage(updatedUser)
+      await updateProfileCache(updatedUser)
 
       setFormData(prev => ({
         ...prev,
@@ -323,7 +442,9 @@ const Profile = () => {
       }))
 
       setOriginalData({
-        ...formData
+        ...formData,
+        ...response.data.user,
+        email: formData.email
       })
 
       setIsEditing(false)
@@ -347,6 +468,11 @@ const Profile = () => {
   // ---------------- PROFILE PHOTO ----------------
 
   const handleImageSelect = e => {
+    if (isOfflineMode || !navigator.onLine) {
+      e.target.value = ''
+      return
+    }
+
     const file = e.target.files?.[0]
 
     if (!file) return
@@ -389,6 +515,8 @@ const Profile = () => {
   }
 
   const handleCropSave = async () => {
+    if (isOfflineMode || !navigator.onLine) return
+
     if (!imageSrc || !croppedAreaPixels) {
       showModal(
         'error',
@@ -410,8 +538,6 @@ const Profile = () => {
       const uploadData = new FormData()
       uploadData.append('profilePhoto', croppedFile)
 
-      // Do not manually set Content-Type.
-      // Axios/browser will add the multipart boundary.
       const response = await API.put('/auth/upload-profile-photo', uploadData)
 
       const newPhoto =
@@ -431,6 +557,7 @@ const Profile = () => {
       }
 
       updateUserStorage(updatedUser)
+      await updateProfileCache(updatedUser)
 
       setImageSrc(null)
       setCroppedAreaPixels(null)
@@ -454,7 +581,7 @@ const Profile = () => {
   }
 
   const handleRemovePhoto = async () => {
-    if (!profilePhoto) return
+    if (isOfflineMode || !navigator.onLine || !profilePhoto) return
 
     setRemovingPhoto(true)
 
@@ -469,6 +596,7 @@ const Profile = () => {
       }
 
       updateUserStorage(updatedUser)
+      await updateProfileCache(updatedUser)
 
       showModal(
         'success',
@@ -490,6 +618,8 @@ const Profile = () => {
 
   const handlePasswordSubmit = async e => {
     e.preventDefault()
+
+    if (isOfflineMode || !navigator.onLine) return
 
     if (passwordData.newPassword !== passwordData.confirmNewPassword) {
       showModal(
@@ -732,6 +862,34 @@ const Profile = () => {
             minHeight: 'calc(100vh - 70px)'
           }}
         >
+          {/* OFFLINE BANNER */}
+
+          {isOfflineMode && (
+            <div
+              role='status'
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '11px',
+                padding: '13px 16px',
+                marginBottom: '20px',
+                borderRadius: '12px',
+                border: `1px solid ${isDark ? '#854D0E' : '#FDE68A'}`,
+                background: isDark ? '#422006' : '#FFFBEB',
+                color: isDark ? '#FDE68A' : '#92400E',
+                fontSize: '13px',
+                lineHeight: 1.5
+              }}
+            >
+              <WifiOff size={18} style={{ flexShrink: 0 }} />
+
+              <span>
+                You're offline. Your saved profile is available in read-only
+                mode. Connect to the internet to edit your profile.
+              </span>
+            </div>
+          )}
+
           {/* PAGE HEADER */}
 
           <div
@@ -793,7 +951,7 @@ const Profile = () => {
             </button>
           </div>
 
-          {/* CENTER PROFILE PHOTO - INDEPENDENT FROM EDIT MODE */}
+          {/* CENTER PROFILE PHOTO */}
 
           <section
             style={{
@@ -870,7 +1028,11 @@ const Profile = () => {
                 </div>
 
                 <label
-                  title='Change profile photo'
+                  title={
+                    isOfflineMode
+                      ? 'Photo changes are unavailable offline'
+                      : 'Change profile photo'
+                  }
                   style={{
                     position: 'absolute',
                     right: '3px',
@@ -878,13 +1040,15 @@ const Profile = () => {
                     width: '43px',
                     height: '43px',
                     borderRadius: '50%',
-                    background: colors.primary,
+                    background: isOfflineMode ? colors.muted : colors.primary,
                     color: '#FFFFFF',
                     border: `4px solid ${colors.card}`,
                     display: 'grid',
                     placeItems: 'center',
-                    cursor: 'pointer',
-                    boxShadow: '0 4px 12px rgba(108,99,255,0.25)'
+                    cursor: isOfflineMode ? 'not-allowed' : 'pointer',
+                    boxShadow: '0 4px 12px rgba(108,99,255,0.25)',
+                    opacity: isOfflineMode ? 0.55 : 1,
+                    pointerEvents: isOfflineMode ? 'none' : 'auto'
                   }}
                 >
                   <Camera size={19} />
@@ -893,6 +1057,7 @@ const Profile = () => {
                     type='file'
                     accept='image/*'
                     onChange={handleImageSelect}
+                    disabled={isOfflineMode}
                     hidden
                   />
                 </label>
@@ -902,7 +1067,7 @@ const Profile = () => {
                 <button
                   type='button'
                   onClick={handleRemovePhoto}
-                  disabled={removingPhoto}
+                  disabled={removingPhoto || isOfflineMode}
                   style={{
                     marginTop: '2px',
                     padding: '9px 17px',
@@ -912,11 +1077,14 @@ const Profile = () => {
                     color: isDark ? '#FCA5A5' : '#DC2626',
                     fontSize: '13px',
                     fontWeight: 700,
-                    cursor: removingPhoto ? 'not-allowed' : 'pointer',
+                    cursor:
+                      removingPhoto || isOfflineMode
+                        ? 'not-allowed'
+                        : 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '7px',
-                    opacity: removingPhoto ? 0.6 : 1
+                    opacity: removingPhoto || isOfflineMode ? 0.5 : 1
                   }}
                 >
                   <Trash2 size={15} />
@@ -929,7 +1097,7 @@ const Profile = () => {
                   fontSize: '25px',
                   fontWeight: 800,
                   color: colors.text,
-                  margin: ' 9px'
+                  margin: '9px'
                 }}
               >
                 {fullName}
@@ -982,7 +1150,9 @@ const Profile = () => {
                     marginRight: '5px'
                   }}
                 />
-                Click the camera icon to update your profile picture
+                {isOfflineMode
+                  ? 'Profile photo changes are available when online'
+                  : 'Click the camera icon to update your profile picture'}
               </p>
             </div>
           </section>
@@ -1049,6 +1219,7 @@ const Profile = () => {
                 <button
                   type='button'
                   onClick={handleEdit}
+                  disabled={isOfflineMode}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1056,10 +1227,11 @@ const Profile = () => {
                     padding: '10px 17px',
                     border: 'none',
                     borderRadius: '11px',
-                    background: colors.primary,
+                    background: isOfflineMode ? colors.muted : colors.primary,
                     color: '#FFFFFF',
                     fontWeight: 700,
-                    cursor: 'pointer'
+                    cursor: isOfflineMode ? 'not-allowed' : 'pointer',
+                    opacity: isOfflineMode ? 0.55 : 1
                   }}
                 >
                   <Pencil size={16} />
@@ -1306,7 +1478,7 @@ const Profile = () => {
                 <button
                   type='submit'
                   form='profile-edit-form'
-                  disabled={saving}
+                  disabled={saving || isOfflineMode}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1317,8 +1489,8 @@ const Profile = () => {
                     background: colors.primary,
                     color: '#FFFFFF',
                     fontWeight: 700,
-                    cursor: saving ? 'not-allowed' : 'pointer',
-                    opacity: saving ? 0.7 : 1
+                    cursor: saving || isOfflineMode ? 'not-allowed' : 'pointer',
+                    opacity: saving || isOfflineMode ? 0.7 : 1
                   }}
                 >
                   <Save size={17} />
@@ -1371,7 +1543,8 @@ const Profile = () => {
                       <input
                         style={{
                           ...inputStyle,
-                          paddingRight: '45px'
+                          paddingRight: '45px',
+                          opacity: isOfflineMode ? 0.6 : 1
                         }}
                         type={showPasswords[item.field] ? 'text' : 'password'}
                         name={item.name}
@@ -1384,11 +1557,13 @@ const Profile = () => {
                         }
                         minLength={item.field === 'current' ? undefined : 8}
                         required
+                        disabled={isOfflineMode}
                       />
 
                       <button
                         type='button'
                         onClick={() => togglePassword(item.field)}
+                        disabled={isOfflineMode}
                         style={{
                           position: 'absolute',
                           right: '13px',
@@ -1396,7 +1571,7 @@ const Profile = () => {
                           border: 'none',
                           background: 'transparent',
                           color: colors.muted,
-                          cursor: 'pointer'
+                          cursor: isOfflineMode ? 'not-allowed' : 'pointer'
                         }}
                       >
                         {showPasswords[item.field] ? (
@@ -1426,7 +1601,7 @@ const Profile = () => {
 
               <button
                 type='submit'
-                disabled={changingPassword}
+                disabled={changingPassword || isOfflineMode}
                 style={{
                   marginTop: '23px',
                   display: 'flex',
@@ -1438,8 +1613,11 @@ const Profile = () => {
                   background: isDark ? '#374151' : '#252542',
                   color: '#FFFFFF',
                   fontWeight: 700,
-                  cursor: changingPassword ? 'not-allowed' : 'pointer',
-                  opacity: changingPassword ? 0.7 : 1
+                  cursor:
+                    changingPassword || isOfflineMode
+                      ? 'not-allowed'
+                      : 'pointer',
+                  opacity: changingPassword || isOfflineMode ? 0.5 : 1
                 }}
               >
                 <LockKeyhole size={17} />
@@ -1463,7 +1641,7 @@ const Profile = () => {
 
       {/* ---------------- IMAGE CROP MODAL ---------------- */}
 
-      {imageSrc && (
+      {imageSrc && !isOfflineMode && (
         <div
           style={{
             position: 'fixed',
@@ -1605,7 +1783,7 @@ const Profile = () => {
                 <button
                   type='button'
                   onClick={handleCropSave}
-                  disabled={uploading}
+                  disabled={uploading || isOfflineMode}
                   style={{
                     padding: '10px 19px',
                     borderRadius: '10px',

@@ -16,7 +16,8 @@ import {
   AlertTriangle,
   Inbox,
   Settings2,
-  RefreshCw
+  RefreshCw,
+  WifiOff
 } from 'lucide-react'
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
@@ -29,6 +30,11 @@ import {
   saveNotificationState,
   getLocalDate
 } from '../../utils/notificationUtils'
+
+import {
+  getNotificationsOffline,
+  saveNotificationsOffline
+} from '../../services/offlineDB'
 
 import '../../styles/Notifications.css'
 
@@ -111,6 +117,9 @@ const Notifications = () => {
 
   const [accountKey, setAccountKey] = useState(getCurrentAccount)
 
+  // Offline status.
+  const [isOfflineMode, setIsOfflineMode] = useState(() => !navigator.onLine)
+
   // Prevent stale API responses from overwriting newer results.
   const requestIdRef = useRef(0)
 
@@ -135,70 +144,142 @@ const Notifications = () => {
     }
   }, [])
 
-  // Fetch generated notifications.
-  const refreshNotifications = useCallback(async (showLoader = true) => {
-    const currentRequestId = ++requestIdRef.current
-    const requestedAccount = accountRef.current
-
-    if (showLoader) {
-      setLoading(true)
-    }
-
-    setRefreshing(true)
-    setError('')
-
+  // Load cached notifications.
+  const loadOfflineNotifications = useCallback(async requestedAccount => {
     try {
-      const data = await fetchGeneratedNotifications()
+      const cachedData = await getNotificationsOffline(requestedAccount)
 
-      // Ignore stale requests.
       if (
         !mountedRef.current ||
-        currentRequestId !== requestIdRef.current ||
+        requestedAccount !== accountRef.current ||
         requestedAccount !== getCurrentAccount()
       ) {
-        return
+        return false
       }
 
-      const normalizedData = Array.isArray(data)
-        ? data.map(normalizeNotification).filter(Boolean)
+      const normalizedData = Array.isArray(cachedData)
+        ? cachedData.map(normalizeNotification).filter(Boolean)
         : []
 
       setNotifications(normalizedData)
+      setIsOfflineMode(true)
       setError('')
-    } catch (err) {
-      console.error('Notifications loading error:', err)
 
-      if (
-        !mountedRef.current ||
-        currentRequestId !== requestIdRef.current ||
-        requestedAccount !== getCurrentAccount()
-      ) {
+      return true
+    } catch (cacheError) {
+      console.error('Offline notifications loading error:', cacheError)
+
+      if (mountedRef.current && requestedAccount === accountRef.current) {
+        setNotifications([])
+        setIsOfflineMode(true)
+        setError('')
+      }
+
+      return false
+    }
+  }, [])
+
+  // Fetch generated notifications.
+  const refreshNotifications = useCallback(
+    async (showLoader = true) => {
+      const currentRequestId = ++requestIdRef.current
+      const requestedAccount = accountRef.current
+
+      if (showLoader) {
+        setLoading(true)
+      }
+
+      setRefreshing(true)
+      setError('')
+
+      // If already offline, directly load cached data.
+      if (!navigator.onLine) {
+        await loadOfflineNotifications(requestedAccount)
+
+        if (
+          mountedRef.current &&
+          currentRequestId === requestIdRef.current &&
+          requestedAccount === accountRef.current
+        ) {
+          setLoading(false)
+          setRefreshing(false)
+        }
+
         return
       }
 
-      setError(
-        err.response?.data?.message ||
-          err.message ||
-          'Unable to load notifications. Please try again.'
-      )
-    } finally {
-      if (
-        mountedRef.current &&
-        currentRequestId === requestIdRef.current &&
-        requestedAccount === getCurrentAccount()
-      ) {
-        setLoading(false)
-        setRefreshing(false)
+      try {
+        const data = await fetchGeneratedNotifications()
+
+        // Ignore stale requests.
+        if (
+          !mountedRef.current ||
+          currentRequestId !== requestIdRef.current ||
+          requestedAccount !== accountRef.current ||
+          requestedAccount !== getCurrentAccount()
+        ) {
+          return
+        }
+
+        const normalizedData = Array.isArray(data)
+          ? data.map(normalizeNotification).filter(Boolean)
+          : []
+
+        setNotifications(normalizedData)
+        setIsOfflineMode(false)
+        setError('')
+
+        // Save latest notifications for offline viewing.
+        try {
+          await saveNotificationsOffline(requestedAccount, normalizedData)
+        } catch (cacheError) {
+          console.error('Notifications offline cache save error:', cacheError)
+        }
+      } catch (err) {
+        console.error('Notifications loading error:', err)
+
+        if (
+          !mountedRef.current ||
+          currentRequestId !== requestIdRef.current ||
+          requestedAccount !== accountRef.current ||
+          requestedAccount !== getCurrentAccount()
+        ) {
+          return
+        }
+
+        // Use offline cache if network request fails.
+        const loadedFromCache = await loadOfflineNotifications(requestedAccount)
+
+        if (!loadedFromCache && navigator.onLine) {
+          setError(
+            err.response?.data?.message ||
+              err.message ||
+              'Unable to load notifications. Please try again.'
+          )
+          setIsOfflineMode(false)
+        }
+      } finally {
+        if (
+          mountedRef.current &&
+          currentRequestId === requestIdRef.current &&
+          requestedAccount === accountRef.current
+        ) {
+          setLoading(false)
+          setRefreshing(false)
+        }
       }
-    }
-  }, [])
+    },
+    [loadOfflineNotifications]
+  )
 
   // Initial fetch and event listeners.
   useEffect(() => {
     refreshNotifications()
 
     const handleFocus = () => {
-      refreshNotifications(false)
+      if (navigator.onLine) {
+        refreshNotifications(false)
+      }
 
       setNotificationState(normalizeNotificationState(readNotificationState()))
     }
@@ -226,6 +307,27 @@ const Notifications = () => {
     }
 
     const handleNotificationRefresh = () => {
+      if (navigator.onLine) {
+        refreshNotifications(false)
+      }
+    }
+
+    const handleOffline = () => {
+      // Invalidate pending online requests.
+      requestIdRef.current += 1
+
+      setIsOfflineMode(true)
+      setLoading(false)
+      setRefreshing(false)
+
+      loadOfflineNotifications(accountRef.current)
+    }
+
+    const handleOnline = () => {
+      setIsOfflineMode(false)
+      setError('')
+
+      // Fetch latest data after reconnecting.
       refreshNotifications(false)
     }
 
@@ -237,6 +339,9 @@ const Notifications = () => {
       handleNotificationRefresh
     )
 
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+
     return () => {
       window.removeEventListener('focus', handleFocus)
       window.removeEventListener('storage', handleStorage)
@@ -245,8 +350,11 @@ const Notifications = () => {
         'studyflow:refresh-notifications',
         handleNotificationRefresh
       )
+
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
     }
-  }, [refreshNotifications])
+  }, [refreshNotifications, loadOfflineNotifications])
 
   // Save notification state.
   useEffect(() => {
@@ -272,8 +380,18 @@ const Notifications = () => {
     setLoading(true)
     setError('')
 
-    refreshNotifications()
-  }, [accountKey, refreshNotifications])
+    if (!navigator.onLine) {
+      setIsOfflineMode(true)
+      loadOfflineNotifications(accountKey).finally(() => {
+        if (mountedRef.current && accountRef.current === accountKey) {
+          setLoading(false)
+        }
+      })
+    } else {
+      setIsOfflineMode(false)
+      refreshNotifications()
+    }
+  }, [accountKey, refreshNotifications, loadOfflineNotifications])
 
   // Visible notifications.
   const visibleNotifications = useMemo(() => {
@@ -413,6 +531,43 @@ const Notifications = () => {
         <DashboardNavbar openSidebar={() => setSidebarOpen(true)} />
 
         <main className='dashboard-content notifications-page'>
+          {/* OFFLINE BANNER */}
+          <AnimatePresence>
+            {isOfflineMode && (
+              <motion.div
+                className='notifications-offline-notice'
+                role='status'
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.25 }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '13px 16px',
+                  marginBottom: '20px',
+                  borderRadius: '12px',
+                  background: activeTheme === 'dark' ? '#3A3020' : '#FFF7E8',
+                  border:
+                    activeTheme === 'dark'
+                      ? '1px solid #66502D'
+                      : '1px solid #F4D9A5',
+                  color: activeTheme === 'dark' ? '#FCD58B' : '#93651C',
+                  fontSize: '13px',
+                  fontWeight: 600
+                }}
+              >
+                <WifiOff size={18} />
+
+                <span>
+                  You're offline. Saved notifications are available. Some
+                  notification data may be outdated until you reconnect.
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* HEADER */}
           <motion.div
             className='notifications-header'
@@ -456,8 +611,12 @@ const Notifications = () => {
                 type='button'
                 className='notifications-refresh-btn'
                 onClick={() => refreshNotifications()}
-                disabled={refreshing}
-                title='Refresh notifications'
+                disabled={refreshing || isOfflineMode}
+                title={
+                  isOfflineMode
+                    ? 'Available when you reconnect'
+                    : 'Refresh notifications'
+                }
               >
                 <RefreshCw
                   size={16}
@@ -635,6 +794,7 @@ const Notifications = () => {
                     type='button'
                     className='notifications-retry-btn'
                     onClick={() => refreshNotifications()}
+                    disabled={isOfflineMode}
                   >
                     <RefreshCw size={15} />
                     Try again

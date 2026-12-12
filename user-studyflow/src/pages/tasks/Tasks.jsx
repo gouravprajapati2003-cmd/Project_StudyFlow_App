@@ -16,12 +16,14 @@ import {
   AlertCircle,
   AlertTriangle,
   BookOpen,
-  ListTodo
+  ListTodo,
+  WifiOff
 } from 'lucide-react'
 
 import DashboardSidebar from '../../components/dashboard/DashboardSidebar'
 import DashboardNavbar from '../../components/dashboard/DashboardNavbar'
 import API from '../../services/api'
+import { getTasksOffline, saveTasksOffline } from '../../services/offlineDB'
 import '../../styles/Tasks.css'
 
 const getToday = () => {
@@ -78,7 +80,6 @@ const modalVariants = {
 const getStoredAccountId = () => {
   try {
     const stored = JSON.parse(localStorage.getItem('userData') || '{}')
-
     const user = stored.user || stored.data?.user || stored
 
     const id =
@@ -91,7 +92,6 @@ const getStoredAccountId = () => {
 }
 
 // Account-specific localStorage key.
-// Example: studyflow_tasks_65abc123
 const getTasksStorageKey = accountId => `studyflow_tasks_${accountId}`
 
 // Safely normalize date values from MongoDB.
@@ -144,6 +144,12 @@ const Tasks = () => {
   const [tasks, setTasks] = useState([])
   const [isLoading, setIsLoading] = useState(true)
 
+  const [isOfflineMode, setIsOfflineMode] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  )
+
+  const [hasLoadedTasks, setHasLoadedTasks] = useState(false)
+
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
 
@@ -168,7 +174,7 @@ const Tasks = () => {
 
   const today = getToday()
 
-  // MESSAGE MODAL
+  // MESSAGE MODAL - only for normal success/error messages.
   const showMessage = (type, title, message) => {
     setMessageModal({
       open: true,
@@ -205,17 +211,21 @@ const Tasks = () => {
     }
   }, [])
 
-  // FETCH TASKS FROM MONGODB
+  // FETCH TASKS FROM API, WITH INDEXEDDB OFFLINE FALLBACK.
   useEffect(() => {
     let isMounted = true
+    let isFetching = false
 
     const fetchTasks = async () => {
-      setTasks([])
+      if (isFetching) return
+
+      isFetching = true
+
       setIsLoading(true)
+      setHasLoadedTasks(false)
 
       try {
         const response = await API.get('/tasks')
-
         const serverTasks = response.data?.tasks
 
         if (!Array.isArray(serverTasks)) {
@@ -224,39 +234,117 @@ const Tasks = () => {
 
         const normalizedTasks = serverTasks.map(normalizeTask)
 
-        // Ignore an old account's API response.
+        if (!isMounted || getStoredAccountId() !== accountId) {
+          return
+        }
+
+        // Save API data to IndexedDB immediately.
+        try {
+          await saveTasksOffline(accountId, normalizedTasks)
+          console.log('Tasks successfully saved to IndexedDB.')
+        } catch (cacheError) {
+          console.error('Unable to save tasks to IndexedDB:', cacheError)
+        }
+
         if (!isMounted || getStoredAccountId() !== accountId) {
           return
         }
 
         setTasks(normalizedTasks)
+        setIsOfflineMode(false)
+        setHasLoadedTasks(true)
       } catch (error) {
-        if (isMounted && getStoredAccountId() === accountId) {
-          showMessage(
-            'error',
-            'Unable to Load Tasks',
-            getErrorMessage(
-              error,
-              'Unable to fetch your tasks. Please try again.'
-            )
+        if (!isMounted || getStoredAccountId() !== accountId) {
+          return
+        }
+
+        const connectionUnavailable = !navigator.onLine || !error.response
+
+        setIsOfflineMode(connectionUnavailable)
+
+        try {
+          const cachedTasks = await getTasksOffline(accountId)
+
+          if (!isMounted || getStoredAccountId() !== accountId) {
+            return
+          }
+
+          setTasks(
+            Array.isArray(cachedTasks) ? cachedTasks.map(normalizeTask) : []
           )
+
+          setHasLoadedTasks(true)
+
+          // Do not show a modal for offline mode.
+          // The top offline banner handles this notification.
+          if (!connectionUnavailable) {
+            showMessage(
+              'error',
+              'Unable to Load Tasks',
+              getErrorMessage(
+                error,
+                'Could not load your tasks. Please try again.'
+              )
+            )
+          }
+        } catch (cacheError) {
+          console.error('Unable to read cached tasks:', cacheError)
+
+          if (!isMounted) return
+
+          setTasks([])
+          setHasLoadedTasks(true)
+
+          if (!connectionUnavailable) {
+            showMessage(
+              'error',
+              'Unable to Load Tasks',
+              'Could not load your tasks or saved offline data. Please check your connection and try again.'
+            )
+          }
         }
       } finally {
+        isFetching = false
+
         if (isMounted && getStoredAccountId() === accountId) {
           setIsLoading(false)
         }
       }
     }
 
+    const handleOffline = () => {
+      setIsOfflineMode(true)
+    }
+
+    const handleOnline = () => {
+      fetchTasks()
+    }
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+
     fetchTasks()
 
     return () => {
       isMounted = false
+
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
     }
   }, [accountId])
 
+  // Keep IndexedDB up to date after a successful load and task changes.
+  useEffect(() => {
+    if (isLoading || !hasLoadedTasks || getStoredAccountId() !== accountId) {
+      return
+    }
+
+    saveTasksOffline(accountId, tasks).catch(error => {
+      console.error('Unable to cache tasks:', error)
+    })
+  }, [tasks, isLoading, hasLoadedTasks, accountId])
+
   // SYNC TASKS FOR NOTIFICATIONS.
-  // Each account gets its own localStorage key.
   useEffect(() => {
     if (isLoading || getStoredAccountId() !== accountId) {
       return
@@ -304,6 +392,8 @@ const Tasks = () => {
 
   // OPEN ADD MODAL
   const openAddModal = () => {
+    if (isOfflineMode) return
+
     setEditingId(null)
     setTaskForm({ ...emptyForm })
     setShowFormModal(true)
@@ -311,6 +401,8 @@ const Tasks = () => {
 
   // OPEN EDIT MODAL
   const openEditModal = task => {
+    if (isOfflineMode) return
+
     setEditingId(task.id)
 
     setTaskForm({
@@ -347,6 +439,8 @@ const Tasks = () => {
   // CREATE / UPDATE TASK
   const handleSubmit = async event => {
     event.preventDefault()
+
+    if (isOfflineMode) return
 
     if (isSubmitting) return
 
@@ -479,8 +573,9 @@ const Tasks = () => {
 
   // TOGGLE TASK STATUS
   const toggleTaskStatus = async task => {
-    const requestAccountId = accountId
+    if (isOfflineMode) return
 
+    const requestAccountId = accountId
     const nextStatus = task.status === 'Completed' ? 'Pending' : 'Completed'
 
     try {
@@ -519,7 +614,7 @@ const Tasks = () => {
 
   // DELETE TASK
   const handleDeleteTask = async () => {
-    if (!deleteTarget || isDeleting) return
+    if (isOfflineMode || !deleteTarget || isDeleting) return
 
     const target = deleteTarget
     const deletedTitle = target.title
@@ -607,6 +702,39 @@ const Tasks = () => {
         <DashboardNavbar openSidebar={() => setSidebarOpen(true)} />
 
         <main className='dashboard-content tasks-page'>
+          {/* AUTOMATIC OFFLINE MESSAGE */}
+          <AnimatePresence>
+            {isOfflineMode && (
+              <motion.div
+                className='tasks-offline-banner'
+                initial={{ opacity: 0, y: -12, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: 'auto' }}
+                exit={{ opacity: 0, y: -12, height: 0 }}
+                transition={{ duration: 0.25 }}
+                role='status'
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '12px 16px',
+                  marginBottom: '20px',
+                  borderRadius: '12px',
+                  background: 'rgba(217, 161, 46, 0.12)',
+                  border: '1px solid rgba(217, 161, 46, 0.3)',
+                  color: 'var(--text-primary, inherit)',
+                  overflow: 'hidden'
+                }}
+              >
+                <WifiOff size={19} style={{ flexShrink: 0 }} />
+
+                <span>
+                  You are offline. Viewing your saved tasks. Changes will be
+                  available when your internet connection is restored.
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* PAGE HEADER */}
           <motion.div
             className='tasks-page-header'
@@ -626,11 +754,21 @@ const Tasks = () => {
               type='button'
               className='tasks-add-btn'
               onClick={openAddModal}
-              whileHover={{
-                y: -3,
-                scale: 1.03
+              disabled={isOfflineMode}
+              title={isOfflineMode ? 'Available when online' : 'Add New Task'}
+              whileHover={
+                !isOfflineMode
+                  ? {
+                      y: -3,
+                      scale: 1.03
+                    }
+                  : {}
+              }
+              whileTap={!isOfflineMode ? { scale: 0.95 } : {}}
+              style={{
+                opacity: isOfflineMode ? 0.55 : 1,
+                cursor: isOfflineMode ? 'not-allowed' : 'pointer'
               }}
-              whileTap={{ scale: 0.95 }}
             >
               <Plus size={19} />
               Add New Task
@@ -806,11 +944,21 @@ const Tasks = () => {
                             task.status === 'Completed' ? 'checked' : ''
                           }`}
                           onClick={() => toggleTaskStatus(task)}
+                          disabled={isOfflineMode}
                           aria-label={
                             task.status === 'Completed'
                               ? 'Mark as pending'
                               : 'Mark as completed'
                           }
+                          title={
+                            isOfflineMode
+                              ? 'Status update is available when online'
+                              : 'Update task status'
+                          }
+                          style={{
+                            opacity: isOfflineMode ? 0.55 : 1,
+                            cursor: isOfflineMode ? 'not-allowed' : 'pointer'
+                          }}
                         >
                           {task.status === 'Completed' ? (
                             <CheckCircle2 size={23} />
@@ -873,12 +1021,26 @@ const Tasks = () => {
                             type='button'
                             className='task-edit-btn'
                             onClick={() => openEditModal(task)}
+                            disabled={isOfflineMode}
                             aria-label='Edit task'
-                            whileHover={{
-                              y: -2,
-                              scale: 1.06
+                            title={
+                              isOfflineMode
+                                ? 'Editing is available when online'
+                                : 'Edit task'
+                            }
+                            whileHover={
+                              !isOfflineMode
+                                ? {
+                                    y: -2,
+                                    scale: 1.06
+                                  }
+                                : {}
+                            }
+                            whileTap={!isOfflineMode ? { scale: 0.94 } : {}}
+                            style={{
+                              opacity: isOfflineMode ? 0.5 : 1,
+                              cursor: isOfflineMode ? 'not-allowed' : 'pointer'
                             }}
-                            whileTap={{ scale: 0.94 }}
                           >
                             <Pencil size={16} />
                           </motion.button>
@@ -887,12 +1049,26 @@ const Tasks = () => {
                             type='button'
                             className='task-delete-btn'
                             onClick={() => setDeleteTarget(task)}
+                            disabled={isOfflineMode}
                             aria-label='Delete task'
-                            whileHover={{
-                              y: -2,
-                              scale: 1.06
+                            title={
+                              isOfflineMode
+                                ? 'Deleting is available when online'
+                                : 'Delete task'
+                            }
+                            whileHover={
+                              !isOfflineMode
+                                ? {
+                                    y: -2,
+                                    scale: 1.06
+                                  }
+                                : {}
+                            }
+                            whileTap={!isOfflineMode ? { scale: 0.94 } : {}}
+                            style={{
+                              opacity: isOfflineMode ? 0.5 : 1,
+                              cursor: isOfflineMode ? 'not-allowed' : 'pointer'
                             }}
-                            whileTap={{ scale: 0.94 }}
                           >
                             <Trash2 size={16} />
                           </motion.button>
@@ -924,7 +1100,8 @@ const Tasks = () => {
                         : 'You have no tasks yet. Add your first task to get started.'}
                     </p>
 
-                    {!searchTerm &&
+                    {!isOfflineMode &&
+                      !searchTerm &&
                       priorityFilter === 'All' &&
                       statusFilter === 'All' && (
                         <button
@@ -946,7 +1123,7 @@ const Tasks = () => {
 
       {/* ADD / EDIT MODAL */}
       <AnimatePresence>
-        {showFormModal && (
+        {showFormModal && !isOfflineMode && (
           <motion.div
             className='tasks-modal-overlay'
             initial={{ opacity: 0 }}
@@ -1108,7 +1285,7 @@ const Tasks = () => {
 
       {/* DELETE CONFIRMATION */}
       <AnimatePresence>
-        {deleteTarget && (
+        {deleteTarget && !isOfflineMode && (
           <motion.div
             className='tasks-modal-overlay'
             initial={{ opacity: 0 }}
