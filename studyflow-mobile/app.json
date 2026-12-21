@@ -10,16 +10,15 @@
     "ios": {
       "icon": "./assets/expo.icon"
     },
-    
-"android": {
-  "adaptiveIcon": {
-    "backgroundColor": "#2C8C7F",
-    "foregroundImage": "./assets/images/icon.png"
-  },
-  "predictiveBackGestureEnabled": false,
-  "package": "com.gkp8132.studyflow"
-}
-,
+    "android": {
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "backgroundColor": "#2C8C7F",
+        "foregroundImage": "./assets/images/icon.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.gkp8132.studyflow"
+    },
     "web": {
       "output": "server",
       "favicon": "./assets/images/favicon.png"
@@ -30,11 +29,18 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#F5F7FC",
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/images/icon.png",
           "imageWidth": 76
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#E97860",
+          "defaultChannel": "default"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

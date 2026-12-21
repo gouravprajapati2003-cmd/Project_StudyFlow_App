@@ -1,5 +1,8 @@
 # Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
 
+# services
+google-services.json
+*firebase-adminsdk*.json
 # dependencies
 node_modules/
 .env

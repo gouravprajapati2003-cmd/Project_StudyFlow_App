@@ -1,6 +1,10 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import * as SecureStore from 'expo-secure-store'
 import API from '../services/api'
+import {
+  registerDeviceForPushNotifications,
+  unregisterDeviceForPushNotifications
+} from '../services/pushNotificationService'
 
 const AuthContext = createContext(null)
 
@@ -8,6 +12,15 @@ export function AuthProvider ({ children }) {
   const [user, setUser] = useState(null)
   const [token, setToken] = useState(null)
   const [isAuthLoading, setIsAuthLoading] = useState(true)
+
+  // Register device for push notifications.
+  const registerPushNotifications = async () => {
+    try {
+      await registerDeviceForPushNotifications()
+    } catch (error) {
+      console.log('Push registration skipped:', error.message)
+    }
+  }
 
   // Restore and validate saved login session.
   useEffect(() => {
@@ -28,6 +41,8 @@ export function AuthProvider ({ children }) {
         if (userData) {
           setToken(savedToken)
           setUser(userData)
+
+          registerPushNotifications()
         } else {
           await SecureStore.deleteItemAsync('studyflow_token')
           setToken(null)
@@ -48,13 +63,28 @@ export function AuthProvider ({ children }) {
   // Save a successful login or registration session.
   const saveSession = async (authToken, userData) => {
     await SecureStore.setItemAsync('studyflow_token', authToken)
+
     setToken(authToken)
     setUser(userData)
+
+    registerPushNotifications()
   }
 
   // Explicit logout.
   const logout = async () => {
+    try {
+      const pushToken = await SecureStore.getItemAsync('studyflow_push_token')
+
+      if (pushToken) {
+        await unregisterDeviceForPushNotifications(pushToken)
+      }
+    } catch (error) {
+      console.log('Push token removal skipped:', error.message)
+    }
+
+    await SecureStore.deleteItemAsync('studyflow_push_token')
     await SecureStore.deleteItemAsync('studyflow_token')
+
     setToken(null)
     setUser(null)
   }

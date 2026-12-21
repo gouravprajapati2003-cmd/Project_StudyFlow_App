@@ -116,7 +116,28 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ['Active', 'Inactive'],
       default: 'Active'
-    }
+    },
+    pushTokens: [
+      {
+        token: {
+          type: String,
+          required: true
+        },
+        platform: {
+          type: String,
+          enum: ['android', 'ios'],
+          default: 'android'
+        },
+        deviceName: {
+          type: String,
+          default: ''
+        },
+        createdAt: {
+          type: Date,
+          default: Date.now
+        }
+      }
+    ]
   },
   {
     timestamps: true

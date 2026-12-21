@@ -12,6 +12,11 @@ const {
 } = require('../controllers/authController')
 
 const {
+  registerPushToken,
+  removePushToken
+} = require('../controllers/pushNotificationController')
+
+const {
   registerValidator,
   loginValidator,
   updateProfileValidator,
@@ -45,6 +50,11 @@ router.post(
 // ALL ROUTES BELOW REQUIRE AUTHENTICATION
 
 router.use(authMiddleware)
+
+const {
+  registerPushToken,
+  removePushToken
+} = require('../controllers/pushNotificationController')
 
 // GET PROFILE
 router.get('/me', getMyProfile)
